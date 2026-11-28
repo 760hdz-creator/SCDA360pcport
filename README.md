@@ -175,7 +175,7 @@ Taken from the current build (November 2026) on Windows at `Scale=2` (2560x1440)
 
 - All levels tested hold the game's 30 fps limit, including New York's busiest areas (Scale 3, RTX 4080 SUPER).
 - 60 fps (`FrameRate=60`, off by default): most levels hold 57-60 (RTX 4080 SUPER, Scale 1). The heaviest scenes
-  don't yet: Okhotsk storm and Kinshasa 1 run ~50, New York 2 ~36. Pre-rendered movies stay at 30 fps (they were
+  don't yet: Okhotsk storm and Kinshasa 1 run ~50, New York 2 ~35. Pre-rendered movies stay at 30 fps (they were
   made at 30). Game speed is the same at 30 and 60.
 - No ultrawide support yet. 21:9 and 32:9 are planned.
 - Above `Scale=1`, a post-processing effect can miss the very last row or column of pixels, and a faint line can

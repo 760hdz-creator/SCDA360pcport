@@ -149,15 +149,25 @@ static void VideoFrameLimit()
     const LONGLONG period = freq.QuadPart / hz;
     if (next && now.QuadPart < next)
     {
-        // Sleep to ~1.5 ms before the deadline, then spin (Sleep granularity is 1 ms at best).
+        // Wait to just before the deadline, then spin.
         for (;;)
         {
             QueryPerformanceCounter(&now);
             const LONGLONG left = next - now.QuadPart;
             if (left <= 0)
                 break;
-            if (left > freq.QuadPart * 3 / 2000)
-                Sleep(1);
+            // High-resolution timer to ~0.5 ms before the deadline (Sleep(1) overshoots by up to
+            // 1-2 ms and showed as frame jitter), then spin.
+            static HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+            if (left > freq.QuadPart / 1000)
+            {
+                LARGE_INTEGER due;
+                due.QuadPart = -((left - freq.QuadPart / 2000) * 10000000 / freq.QuadPart); // relative, 100 ns
+                if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
+                    WaitForSingleObject(timer, 100);
+                else
+                    Sleep(1);
+            }
             else
                 YieldProcessor();
         }
