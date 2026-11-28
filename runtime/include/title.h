@@ -3,7 +3,7 @@
 // wait, and terminates the ones spinning in guest code. The interrupt and audio threads are
 // title threads too (restarted for each instance on persistent service-region contexts).
 #pragma once
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <cstdint>
 
 // The current host thread is (no longer) a title thread with this guest thread id.

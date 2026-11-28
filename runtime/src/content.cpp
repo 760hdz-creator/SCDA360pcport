@@ -6,6 +6,9 @@
 // @0x108; 0x134 bytes. XDEVICE_DATA: DeviceID @0, DeviceType @4, u64 total @8, u64 free @0x10,
 // wchar Name[27] @0x18; 0x50 bytes.
 #include <algorithm>
+#ifndef _WIN32
+#include <platform/win32_compat.h> // _byteswap_ulong
+#endif
 #include <array>
 #include <cstdio>
 #include <cstring>

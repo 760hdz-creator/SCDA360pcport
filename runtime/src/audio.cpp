@@ -4,8 +4,10 @@
 // queued on an XAudio2 source voice (none when headless or no device: frames are dropped).
 // shortcut: QPC paces the pump, not the device; drift costs a dropped or late frame now and then.
 // SCDA_DUMP_AUDIO=<file.wav> writes every submitted frame (6 channels, float) for checks.
-#include <windows.h>
+#include <platform/win32_compat.h>
+#ifdef _WIN32
 #include <xaudio2.h>
+#endif
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -114,8 +116,12 @@ namespace
 constexpr int kRing = 32, kMaxQueued = 16;
 std::mutex g_outLock;
 bool g_outTried;
+#ifdef _WIN32
 IXAudio2* g_xaudio;
 IXAudio2SourceVoice* g_voice;
+#else
+void* g_voice; // shortcut: no host audio output on Linux yet
+#endif
 float g_ring[kRing][kFrameSamples * 2];
 int g_ringNext;
 FILE* g_dump;
@@ -132,6 +138,9 @@ void OpenOutput()
         }
     if (getenv("SCDA_HEADLESS") || getenv("SCDA_NO_AUDIO"))
         return;
+#ifndef _WIN32
+    RuntimeLog("[audio] no host output on Linux yet: silent\n");
+#else
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     IXAudio2MasteringVoice* master;
     WAVEFORMATEX fmt{WAVE_FORMAT_IEEE_FLOAT, 2, 48000, 48000 * 8, 8, 32, 0};
@@ -144,6 +153,7 @@ void OpenOutput()
         return;
     }
     RuntimeLog("[audio] XAudio2 output 48000 Hz stereo\n");
+#endif
 }
 
 // RIFF header for g_dumpFrames frames of 6-channel float, rewritten after each frame so a killed
@@ -182,6 +192,7 @@ SCDA_IMPORT(XAudioSubmitRenderDriverFrame)
             g_dumpFrames++;
             WriteDumpHeader();
         }
+#ifdef _WIN32
         XAUDIO2_VOICE_STATE state;
         if (g_voice && (g_voice->GetState(&state, XAUDIO2_VOICE_NOSAMPLESPLAYED), state.BuffersQueued < kMaxQueued))
         {
@@ -191,6 +202,7 @@ SCDA_IMPORT(XAudioSubmitRenderDriverFrame)
             g_voice->SubmitSourceBuffer(&buffer);
             g_ringNext = (g_ringNext + 1) % kRing;
         }
+#endif
     }
     ctx.r3.u64 = 0;
 }

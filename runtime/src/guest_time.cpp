@@ -1,6 +1,10 @@
-#include <windows.h>
+#include <platform/win32_compat.h>
+#ifdef _WIN32
 #include <intrin.h>
 #include <timeapi.h>
+#else
+#include <x86intrin.h>
+#endif
 #include <atomic>
 #include <thread>
 #include <guest_time.h>

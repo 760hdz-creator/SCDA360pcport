@@ -16,7 +16,7 @@
 // release: it reads the array address from register 0x7FEA1800 and kicks / locks contexts with
 // one bit per context in registers 0x7FEA1940 / 0x7FEA1A40 (xma_xaudio.cpp).
 // SCDA_TRACE_XMA=1 logs every call with the context's state.
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>

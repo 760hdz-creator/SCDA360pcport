@@ -1,4 +1,4 @@
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>

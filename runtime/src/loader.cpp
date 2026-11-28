@@ -1,22 +1,30 @@
 // Flat image loader. The image is the decrypted, decompressed, TU3-patched SC4_Offline.xex
 // laid out at its virtual addresses; it must be the exact image generated/ was recompiled from.
-#include <windows.h>
+#include <platform/win32_compat.h>
+#ifdef _WIN32
 #include <bcrypt.h>
+#else
+#include <platform/sha256.h>
+#endif
 #include <cstdio>
 #include <fstream>
 #include <image_loader.h>
 
 static std::string Sha256(const uint8_t* data, size_t size)
 {
+    uint8_t digest[32];
+#ifndef _WIN32
+    Sha256Digest(data, size, digest);
+#else
     BCRYPT_ALG_HANDLE alg;
     BCRYPT_HASH_HANDLE hash;
-    uint8_t digest[32];
     BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0);
     BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0);
     BCryptHashData(hash, (PUCHAR)data, (ULONG)size, 0);
     BCryptFinishHash(hash, digest, 32, 0);
     BCryptDestroyHash(hash);
     BCryptCloseAlgorithmProvider(alg, 0);
+#endif
     std::string hex;
     char tmp[3];
     for (uint8_t b : digest)

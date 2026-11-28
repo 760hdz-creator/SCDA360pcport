@@ -1,5 +1,5 @@
 #pragma once
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <atomic>
 #include <cstdint>
 

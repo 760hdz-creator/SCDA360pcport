@@ -2,7 +2,7 @@
 // mounted roots (XamContentCreateEx, "save:\") onto their host folders.
 // Struct layouts: OBJECT_ATTRIBUTES {RootDirectory, ObjectName*, Attributes},
 // ANSI_STRING {u16 Length, u16 MaximumLength, u32 Buffer}, IO_STATUS_BLOCK {Status, Information}.
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <cstring>
 #include <mutex>
 #include <string>

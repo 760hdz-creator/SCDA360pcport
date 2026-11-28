@@ -2,7 +2,7 @@
 // Nt* objects are guest handles mapped to host Win32 objects. Ke* calls take guest
 // dispatcher structs (KEVENT/KSEMAPHORE); each is lazily bound to a host object by address.
 // DISPATCHER_HEADER: u8 Type @0 (0 notification event, 1 sync event, 5 semaphore), s32 SignalState @4.
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <algorithm>
 #include <atomic>
 #include <bit>

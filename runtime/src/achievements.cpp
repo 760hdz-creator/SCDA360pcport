@@ -8,7 +8,8 @@
 #include <map>
 #include <mutex>
 #include <string>
-#include <windows.h>
+#include <platform/win32_compat.h>
+#ifdef _WIN32
 #include <objidl.h> // GDI+ needs IStream/PROPID (WIN32_LEAN_AND_MEAN drops them)
 namespace Gdiplus
 {
@@ -16,6 +17,7 @@ using std::max;
 using std::min;
 }
 #include <gdiplus.h>
+#endif
 #include <module.h>
 #include <runtime.h>
 #include <settings.h>
@@ -247,6 +249,11 @@ std::vector<uint32_t> DecodePngRgba(const std::vector<uint8_t>& png, uint32_t& w
 {
     std::vector<uint32_t> out;
     width = height = 0;
+#ifndef _WIN32
+    // shortcut: no PNG decoder on Linux yet (toasts show without the icon).
+    (void)png;
+    return out;
+#else
     static std::once_flag once;
     std::call_once(once, []
     {
@@ -288,4 +295,5 @@ std::vector<uint32_t> DecodePngRgba(const std::vector<uint8_t>& png, uint32_t& w
     }
     stream->Release();
     return out;
+#endif
 }

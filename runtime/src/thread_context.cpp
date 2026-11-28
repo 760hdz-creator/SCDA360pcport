@@ -1,4 +1,4 @@
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <alloc_tracker.h>
 #include <runtime.h>
 #include <thread_context.h>

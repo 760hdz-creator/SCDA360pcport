@@ -1,4 +1,7 @@
 #include <cstdio>
+#ifndef _WIN32
+#include <platform/win32_compat.h> // _byteswap_ulong
+#endif
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>

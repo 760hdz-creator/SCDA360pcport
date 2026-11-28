@@ -2,7 +2,7 @@
 // reflection on the controller object seen by the script-event thunk (travel_trace.cpp hook of
 // sub_8258E908). Layout (STATE.md): UObject +0x20 name, +0x24 class; UField +0x2C super, +0x30 next;
 // UStruct +0x40 children; UProperty +0x48 offset (high 16 bits).
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <runtime.h>
 #include <fov.h>
 #include <input.h>

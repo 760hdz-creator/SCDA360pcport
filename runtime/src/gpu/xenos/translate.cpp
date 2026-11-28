@@ -1,5 +1,9 @@
+#ifdef _WIN32
 #include <windows.h>
 #include <d3dcompiler.h>
+#else
+#include <vkd3d_shader.h>
+#endif
 #include <cstdlib>
 #include <gpu/xenos/shader_recompiler.h>
 #include <gpu/xenos/translate.h>
@@ -357,6 +361,45 @@ std::vector<uint8_t> CompileHlsl(const std::string& hlsl, bool pixel, std::strin
     return CompileHlsl(hlsl, pixel ? "ps_5_0" : "vs_5_0", error);
 }
 
+#ifndef _WIN32
+// Linux: vkd3d-shader HLSL -> DXBC (TPF), the bytecode DXVK takes like D3D11 does. No IEEE
+// strictness flag exists there; the shader diff test compares its output with fxc's.
+std::vector<uint8_t> CompileHlsl(const std::string& hlsl, const char* profile, std::string* error)
+{
+    static const vkd3d_shader_macro kVertexDefines[] = { { "SCDA_VERTEX", "1" } };
+    const bool vertex = profile[0] == 'v';
+    vkd3d_shader_hlsl_source_info source{ VKD3D_SHADER_STRUCTURE_TYPE_HLSL_SOURCE_INFO };
+    source.entry_point = "main";
+    source.profile = profile;
+    vkd3d_shader_preprocess_info preprocess{ VKD3D_SHADER_STRUCTURE_TYPE_PREPROCESS_INFO };
+    preprocess.next = &source;
+    preprocess.macros = vertex ? kVertexDefines : nullptr;
+    preprocess.macro_count = vertex ? 1 : 0;
+    static const vkd3d_shader_compile_option kOptions[] = {
+        { VKD3D_SHADER_COMPILE_OPTION_API_VERSION, VKD3D_SHADER_API_VERSION_1_19 },
+    };
+    vkd3d_shader_compile_info info{ VKD3D_SHADER_STRUCTURE_TYPE_COMPILE_INFO };
+    info.next = &preprocess;
+    info.source = { hlsl.data(), hlsl.size() };
+    info.source_type = VKD3D_SHADER_SOURCE_HLSL;
+    info.target_type = VKD3D_SHADER_TARGET_DXBC_TPF;
+    info.options = kOptions;
+    info.option_count = 1;
+    info.log_level = VKD3D_SHADER_LOG_WARNING;
+    info.source_name = "shader.hlsl";
+    vkd3d_shader_code code{};
+    char* messages = nullptr;
+    const int r = vkd3d_shader_compile(&info, &code, &messages);
+    std::vector<uint8_t> out;
+    if (r >= 0)
+        out.assign((const uint8_t*)code.code, (const uint8_t*)code.code + code.size);
+    if (error)
+        *error = messages ? messages : "";
+    vkd3d_shader_free_shader_code(&code);
+    vkd3d_shader_free_messages(messages);
+    return out;
+}
+#else
 // IEEE strictness: fxc /O1 alone rewrote math (shader diff test: 8fc50f8b dropped an rsq of a second
 // normalize; issue #41: two passes drawing one mesh got different z/w, so the GEQUAL light pass lost
 // triangles). SCDA_FXC_FAST=1: old flags (needs a fresh shader cache).
@@ -381,3 +424,4 @@ std::vector<uint8_t> CompileHlsl(const std::string& hlsl, const char* profile, s
         errors->Release();
     return out;
 }
+#endif

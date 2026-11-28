@@ -1,7 +1,9 @@
 # Native Linux build: plan (2026-11-28)
 
 Goal: `scda` built and run natively on Linux x86-64 (no Wine/Proton). The Windows build and its code paths stay
-the same. Work happens on branch `linux` (worktree `C:\SCDA-Recomp-linux`), built in WSL Ubuntu-24.04 (`dev`).
+the same. Edits happen in `C:\SCDA-Recomp` (branch `phase2-gpu`, Windows build + `scda_tests` kept passing);
+`tools/linux/build.sh` (run in WSL Ubuntu-24.04, user `dev`) rsyncs `runtime/` into the WSL clone `~/SCDA-Recomp`
+and builds `build-linux/` there (clang 18, deps in `~/deps/prefix`: SDL3, DXVK native, vkd3d-shader).
 Nothing is pushed until 60 fps and Linux are both finished (user, 2026-11-28).
 
 ## What is already portable
@@ -45,3 +47,12 @@ Nothing is pushed until 60 fps and Linux are both finished (user, 2026-11-28).
 - Guest code that relies on Win32 memory semantics (guard pages, 64 KiB allocation granularity).
 - Testing: WSL has no real GPU display for Vulkan with presentation by default; WSLg + Mesa dozen/llvmpipe for
   boot tests, real-hardware test needs the user (or a Linux machine).
+
+## Progress
+- 2026-11-28: deps built (SDL3 3.4.18 shared+static, DXVK v2.7.1 native SDL3 WSI, vkd3d 1.19). `scda_ppc` builds.
+  Headless `scda` links and boots: `src/platform/win32_compat.*` (Win32 subset: handles/events/semaphores/
+  mutexes/threads with suspend via SIGRTMIN+1, waits, timers, files with case-insensitive lookup, time),
+  memfd-mirrored physical views, SIGSEGV handler, `CompileHlsl` via vkd3d-shader, stubs for window/pad/prompts in
+  `src/platform/linux_stubs.cpp`. `SCDA_HEADLESS` now consumes frames (fences, query ends) in main.cpp.
+  Headless boot (Linux and Windows alike) reaches _xstart, thread 3, 419 CP packets, then waits for something only
+  the renderer provides; not chased: next step is the real SDL3 window + DXVK renderer.

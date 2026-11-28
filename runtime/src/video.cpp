@@ -1,6 +1,6 @@
 // Vd* (video) kernel HLE: records the GPU setup for the command processor and reports
 // a 1280x720 widescreen display. Struct layouts follow Xenia's xboxkrnl_video.cc (BSD).
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>

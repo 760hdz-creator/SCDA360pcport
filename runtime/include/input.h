@@ -1,8 +1,7 @@
 // Controller input for XamInput*: pad 0 (pad.h: XInput, else SDL3), else the keyboard while the game window has focus,
 // plus SCDA_AUTOPRESS scripted presses (unattended menu testing).
 #pragma once
-#include <windows.h>
-#include <xinput.h>
+#include <pad.h> // XINPUT_GAMEPAD
 #include <cstdint>
 #include <vector>
 

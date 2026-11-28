@@ -255,12 +255,17 @@ void FilterMenuShortcut(XINPUT_GAMEPAD& g, bool escapeDown, bool& waitRelease)
 
 static bool KeyDown(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
+#ifndef _WIN32
+bool HostWindowFocused(); // platform host window (SDL3)
+static bool GameWindowFocused() { return HostWindowFocused(); }
+#else
 static bool GameWindowFocused()
 {
     DWORD pid = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &pid);
     return pid == GetCurrentProcessId();
 }
+#endif
 
 // XamInputGetState(UserIndex, Flags, X_INPUT_STATE*)
 SCDA_IMPORT(XamInputGetState)

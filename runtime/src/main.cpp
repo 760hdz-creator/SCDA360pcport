@@ -1,9 +1,17 @@
 // scda.exe: hosts the statically recompiled SC4_Offline.xex.
 // Boot: reserve guest memory, fill the function table, load the image,
 // fill data imports, build the main thread's PCR/TLS/TEB/stack, call _xstart.
-#include <windows.h>
+#include <platform/win32_compat.h>
+#ifdef _WIN32
 #include <dbghelp.h>
 #include <psapi.h>
+#else
+#include <execinfo.h>
+#include <filesystem>
+#include <signal.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 #include <cstdarg>
 #include <cstdlib>
 #include <cstring>
@@ -12,7 +20,9 @@
 #include <vector>
 #include <alloc_tracker.h>
 #include <command_processor.h>
+#ifdef _WIN32
 #include <gpu/d3d11_renderer.h>
+#endif
 #include <gpu/draw_state.h>
 #include <gpu/frame_queue.h>
 #include <guest_heap.h>
@@ -98,6 +108,40 @@ static PPC_FUNC(UnmappedCall)
 static constexpr uint64_t kPhysicalViews[] = { 0xA0000000ull, 0xC0000000ull };
 static constexpr uint64_t kPhysicalSize = 0x20000000ull;
 
+#ifndef _WIN32
+// Linux: one 4 GB PROT_NONE reservation, a 512 MB memfd mapped shared at both views, anonymous
+// read/write (no swap reservation) for the rest. A wanted address that is taken fails (never
+// MAP_FIXED over someone else's mapping); the caller then lets the kernel choose.
+static uint8_t* ReserveMirroredMemory(uint8_t* want)
+{
+    const int noReplace = want ? MAP_FIXED_NOREPLACE : 0;
+    auto* base = (uint8_t*)mmap(want, PPC_MEMORY_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | noReplace, -1, 0);
+    if (base == MAP_FAILED)
+        return nullptr;
+    if (want && base != want)
+    {
+        munmap(base, PPC_MEMORY_SIZE);
+        return nullptr;
+    }
+    const int fd = memfd_create("scda-physical", MFD_CLOEXEC);
+    bool ok = fd >= 0 && ftruncate(fd, off_t(kPhysicalSize)) == 0;
+    for (uint64_t view : kPhysicalViews)
+        ok = ok && mmap(base + view, kPhysicalSize, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0) == base + view;
+    if (fd >= 0)
+        close(fd); // the views keep it alive
+    uint64_t lo = kPhysicalViews[0], hi = kPhysicalViews[std::size(kPhysicalViews) - 1] + kPhysicalSize;
+    const int anon = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED;
+    ok = ok && mmap(base, lo, PROT_READ | PROT_WRITE, anon, -1, 0) == base;
+    ok = ok && mmap(base + hi, PPC_MEMORY_SIZE - hi, PROT_READ | PROT_WRITE, anon, -1, 0) == base + hi;
+    if (!ok)
+    {
+        RuntimeLog("[mem] mirrored physical memory setup failed\n");
+        munmap(base, PPC_MEMORY_SIZE);
+        return nullptr;
+    }
+    return base;
+}
+#else
 static uint8_t* ReserveMirroredMemory(uint8_t* want)
 {
     using VirtualAlloc2Fn = PVOID(WINAPI*)(HANDLE, PVOID, SIZE_T, ULONG, ULONG, MEM_EXTENDED_PARAMETER*, ULONG);
@@ -131,6 +175,7 @@ static uint8_t* ReserveMirroredMemory(uint8_t* want)
         RuntimeLog("[mem] mirrored physical memory setup failed\n");
     return ok ? base : nullptr; // shortcut: a failed setup leaks its reservation; the process exits anyway
 }
+#endif
 
 static bool InitMemory()
 {
@@ -165,6 +210,43 @@ static bool InitMemory()
 
 void FsVerifyReads();
 
+#ifndef _WIN32
+// Linux: SIGSEGV/SIGBUS/SIGILL/SIGFPE -> the same log as the Windows handler (host frames from
+// backtrace_symbols_fd instead of dbghelp), then the default action.
+static void CrashSignal(int sig, siginfo_t* info, void*)
+{
+    static thread_local bool inHandler;
+    if (!inHandler)
+    {
+        inHandler = true;
+        const uintptr_t fault = uintptr_t(info->si_addr);
+        RuntimeLog("[fatal] signal %d, fault addr %p (guest 0x%08llX)\n", sig, (void*)fault,
+            (unsigned long long)(fault - (uintptr_t)g_base));
+        void* frames[64];
+        const int n = backtrace(frames, 64);
+        backtrace_symbols_fd(frames, n, STDERR_FILENO);
+        if (PPCContext* c = WatchdogCurrentContext())
+            RuntimeLog("[fatal] r3=%08X r4=%08X r5=%08X r6=%08X r7=%08X r8=%08X r9=%08X r10=%08X r11=%08X r12=%08X r29=%08X r30=%08X r31=%08X r1=%08X lr=%08X\n",
+                c->r3.u32, c->r4.u32, c->r5.u32, c->r6.u32, c->r7.u32, c->r8.u32, c->r9.u32, c->r10.u32, c->r11.u32, c->r12.u32,
+                c->r29.u32, c->r30.u32, c->r31.u32, c->r1.u32, uint32_t(c->lr));
+        if (sig == SIGSEGV || sig == SIGBUS)
+            RuntimeLog("%s", WatchdogReport(g_base).c_str());
+        FsVerifyReads();
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void InstallCrashHandler()
+{
+    struct sigaction sa{};
+    sa.sa_sigaction = CrashSignal;
+    sa.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa.sa_mask);
+    for (int sig : { SIGSEGV, SIGBUS, SIGILL, SIGFPE })
+        sigaction(sig, &sa, nullptr);
+}
+#else
 // Layout follows UnleashedRecomp's GuestThreadContext.
 static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* e)
 {
@@ -214,6 +296,7 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* e)
     FsVerifyReads();
     return EXCEPTION_CONTINUE_SEARCH;
 }
+#endif
 
 void ProfilerStart();
 void WatchStart();
@@ -234,7 +317,9 @@ static bool ResetTitle(const char* imagePath)
 {
     VideoReset(); // ring first: the command processor goes idle
     CommandProcessorResetForRelaunch();
-    D3D11Renderer::RequestReset();
+#ifdef _WIN32
+    D3D11Renderer::RequestReset(); // shortcut: Linux has no renderer yet (headless)
+#endif
     AudioReset();
     XmaReset();
     KernelReset();
@@ -300,6 +385,39 @@ static DWORD WINAPI TitleThread(void*)
     return 0;
 }
 
+// SCDA_HEADLESS: no window or renderer. Frames are consumed here so the title keeps running: their
+// guest-visible results are what a renderer writes besides pixels (EVENT_WRITE_SHD fences, and
+// occlusion queries answered "fully visible"); draws and resolves are dropped.
+static DWORD WINAPI HeadlessFrames(void*)
+{
+    Frame frame;
+    for (;;)
+    {
+        if (!Frames().PopFrame(frame))
+        {
+            Frames().FlushOpenIfWaiting();
+            Sleep(1);
+            continue;
+        }
+        size_t ends = 0;
+        Frames().VisibleWrite([&]
+        {
+            for (const OcclusionQuery& q : frame.queries)
+                if (q.end)
+                {
+                    WriteOcclusionResult(q.address, q.generation, kOcclusionFallbackSamples);
+                    ends++;
+                }
+            for (const Fence& f : frame.fences)
+                WriteFence(f);
+            return true;
+        });
+        for (size_t i = 0; i < ends; i++)
+            Frames().QueryAnswered();
+        GpuProgressSignal();
+    }
+}
+
 // SCDA_FORCE_RELAUNCH=<frame>[,<frame>...] (ascending): request a relaunch at each frame, as
 // XamLoaderLaunchTitle would (tests the stop/reset path without driving the menus).
 static DWORD WINAPI ForceRelaunchThread(void* list)
@@ -320,18 +438,39 @@ static DWORD WINAPI ForceRelaunchThread(void* list)
 int main(int argc, char** argv)
 {
     // Installer layout: <dir>\scda.exe + <dir>\game\ (extracted disc).
+#ifdef _WIN32
     char exeDir[MAX_PATH];
     GetModuleFileNameA(nullptr, exeDir, MAX_PATH);
     *strrchr(exeDir, '\\') = 0;
     std::string defaultImage = std::string(exeDir) + "\\game\\SC4_Offline.img";
+#else
+    char exeDir[4096] = ".";
+    if (ssize_t n = readlink("/proc/self/exe", exeDir, sizeof(exeDir) - 1); n > 0)
+    {
+        exeDir[n] = 0;
+        *strrchr(exeDir, '/') = 0;
+    }
+    std::string defaultImage = std::string(exeDir) + "/game/SC4_Offline.img";
+#endif
     const char* imagePath = argc > 1 ? argv[1] : defaultImage.c_str();
     g_gameDir = std::string(imagePath).substr(0, std::string(imagePath).find_last_of("\\/"));
     // Saves: %LOCALAPPDATA%\SCDARecomp\content (falls back to <exe dir>\content).
+#ifdef _WIN32
     const char* localAppData = getenv("LOCALAPPDATA");
     g_contentDir = (localAppData ? std::string(localAppData) + "\\SCDARecomp" : std::string(exeDir)) + "\\content";
     g_profileDir = (localAppData ? std::string(localAppData) + "\\SCDARecomp" : std::string(exeDir)) + "\\profile";
     g_log = fopen((std::string(exeDir) + "\\scda.log").c_str(), "w");
     AddVectoredExceptionHandler(1, CrashHandler);
+#else
+    // Saves: $XDG_DATA_HOME/SCDARecomp (see LinuxDataDir).
+    const std::string data = (LinuxDataDir() / "SCDARecomp").string();
+    g_contentDir = data + "/content";
+    g_profileDir = data + "/profile";
+    std::error_code ec;
+    std::filesystem::create_directories(data, ec);
+    g_log = fopen((std::string(exeDir) + "/scda.log").c_str(), "w");
+    InstallCrashHandler();
+#endif
 
     if (!InitMemory())
     {
@@ -347,7 +486,9 @@ int main(int argc, char** argv)
         snprintf(msg, sizeof(msg), "SC4_Offline.img: %s, expected sha256 %s, got %s",
             ImageLoadResultName(loaded), SCDA_EXPECTED_IMAGE_SHA256, sha.empty() ? "-" : sha.c_str());
         RuntimeLog("[fatal] %s (%s)\n", msg, imagePath);
+#ifdef _WIN32
         MessageBoxA(nullptr, msg, "Splinter Cell: Double Agent Recomp", MB_ICONERROR);
+#endif
         return 2;
     }
     RuntimeLog("[loader] %s: sha256 %s\n", imagePath, sha.c_str());
@@ -355,6 +496,8 @@ int main(int argc, char** argv)
     CommandProcessorStart();
     if (!getenv("SCDA_HEADLESS"))
         HostWindowStart(LoadDisplaySettings(SettingsPath()));
+    else
+        CloseHandle(CreateThread(nullptr, 0, HeadlessFrames, nullptr, 0, nullptr));
     ProfilerStart();
     WatchStart();
     TimelineStart();
@@ -391,10 +534,14 @@ int main(int argc, char** argv)
             return 2;
         LaunchDataNewInstance();
         TitleRestarted();
+#ifdef _WIN32
         PROCESS_MEMORY_COUNTERS_EX pm{ sizeof(pm) };
         K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pm, sizeof(pm));
         DWORD handles = 0;
         GetProcessHandleCount(GetCurrentProcess(), &handles);
         RuntimeLog("[title] instance %u starting (private %zu MB, %lu host handles)\n", instance + 1, pm.PrivateUsage >> 20, handles);
+#else
+        RuntimeLog("[title] instance %u starting\n", instance + 1);
+#endif
     }
 }

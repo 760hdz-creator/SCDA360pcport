@@ -1,5 +1,5 @@
 // PM4 packet semantics follow Xenia's command processor (BSD) and TTT2's notes (reference only).
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <atomic>
 #include <deque>
 #include <map>

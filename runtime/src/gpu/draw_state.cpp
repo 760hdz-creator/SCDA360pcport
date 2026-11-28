@@ -1,6 +1,6 @@
 #include <unordered_set>
 #include <mutex>
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <tmmintrin.h>
 #include <algorithm>
 #include <bit>

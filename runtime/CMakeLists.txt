@@ -14,9 +14,13 @@ file(STRINGS "${SCDA_ROOT}/config/expected_image.txt" SCDA_EXPECTED_IMAGE_SHA256
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SCDA_ROOT}/config/expected_image.txt")
 
 # Flags match UnleashedRecomp's recompiled library.
-add_compile_options(/clang:-march=sandybridge -fno-strict-aliasing /fp:strict /Zi)
-# PDBs let the crash handler map a host fault to the generated line (its comment is the PPC instruction).
-add_link_options(/DEBUG)
+if(WIN32)
+    add_compile_options(/clang:-march=sandybridge -fno-strict-aliasing /fp:strict /Zi)
+    # PDBs let the crash handler map a host fault to the generated line (its comment is the PPC instruction).
+    add_link_options(/DEBUG)
+else()
+    add_compile_options(-march=sandybridge -fno-strict-aliasing -ffp-model=strict -gline-tables-only)
+endif()
 
 # XMA decoder (src/xma_decoder.h): FFmpeg when external/ffmpeg/build is configured, else none
 # (XMA contexts stay undecoded: silent).
@@ -30,6 +34,12 @@ endif()
 # This build's version (F1 menu > Update compares it with the latest GitLab release of SCDA_UPDATE_REPO).
 set(SCDA_UPDATE_REPO "octagram-labs-group/SCDA360pcport" CACHE STRING "GitLab group/name the update check asks" FORCE)
 set(SCDA_UPDATE_FORGE_REPO "8gramlabs/SCDA360pcport" CACHE STRING "git.8gramlabs.com owner/name the update check also asks (empty = none)")
+
+if(NOT WIN32)
+    # Native Linux (docs/linux_plan.md): separate target list while the port is in progress.
+    include("${CMAKE_CURRENT_SOURCE_DIR}/linux.cmake")
+    return()
+endif()
 
 # SDL3 (zlib): native PlayStation / Switch / other gamepads (src/pad.cpp), linked static so an
 # update that replaces scda.exe alone carries it. Source: external/SDL (github.com/libsdl-org/SDL

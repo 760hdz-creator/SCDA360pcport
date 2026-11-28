@@ -1,5 +1,5 @@
 // Virtual and physical memory kernel HLE over the runtime's guest bump allocators.
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <cstdlib>
 #include <cstring>
 #include <alloc_tracker.h>

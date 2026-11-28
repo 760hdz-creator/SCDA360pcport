@@ -1,4 +1,4 @@
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <algorithm>
 #include <atomic>
 #include <cstring>

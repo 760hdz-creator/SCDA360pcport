@@ -1,0 +1,59 @@
+# Native Linux build (docs/linux_plan.md), included from CMakeLists.txt. Clang 18+, x86-64.
+# Step 2 (headless boot): core runtime only; window, renderer, audio, input, overlay, prompts,
+# updater and Steam shortcut come from src/platform/linux_stubs.cpp until they are ported.
+file(GLOB SCDA_PPC_SOURCES "${GENERATED}/ppc_recomp.*.cpp")
+add_library(scda_ppc STATIC ${SCDA_PPC_SOURCES} "${GENERATED}/ppc_func_mapping.cpp")
+target_include_directories(scda_ppc PUBLIC "${GENERATED}" "${XENON_ROOT}/thirdparty/simde")
+target_precompile_headers(scda_ppc PRIVATE "${GENERATED}/ppc_recomp_shared.h")
+target_compile_options(scda_ppc PRIVATE -Wno-unused-label -Wno-unused-variable)
+
+set(SCDA_LINUX_SOURCES
+    src/main.cpp
+    src/title.cpp
+    src/loader.cpp
+    src/watchdog.cpp
+    src/import_stub.cpp
+    src/video.cpp
+    src/pm4.cpp
+    src/command_processor.cpp
+    src/interrupts.cpp
+    src/xma.cpp
+    src/travel_trace.cpp
+    src/memory.cpp
+    src/module.cpp
+    src/thread_context.cpp
+    src/xam.cpp
+    src/achievements.cpp
+    src/content.cpp
+    src/launch.cpp
+    src/guest_time.cpp
+    src/gpu/shader_cache.cpp
+    src/gpu/draw.cpp
+    src/gpu/draw_state.cpp
+    src/settings.cpp
+    src/imports.cpp
+    src/net.cpp
+    src/fs.cpp
+    src/kernel.cpp
+    src/imports_stubs.cpp
+    src/audio.cpp
+    src/input.cpp
+    src/keybinds.cpp
+    src/fov.cpp
+    src/timeline.cpp
+    src/gpu/shader_compiler.cpp
+    src/gpu/xenos/shader_recompiler.cpp
+    src/gpu/xenos/shader_recompiler_raw.cpp
+    src/gpu/xenos/translate.cpp
+    src/platform/win32_compat.cpp
+    src/platform/linux_stubs.cpp)
+add_executable(scda ${SCDA_LINUX_SOURCES})
+# Built deps (docs/linux_plan.md): SDL3, DXVK native, vkd3d-shader under SCDA_LINUX_DEPS.
+set(SCDA_LINUX_DEPS "$ENV{HOME}/deps/prefix" CACHE PATH "prefix holding SDL3, DXVK native and vkd3d")
+target_include_directories(scda PRIVATE include src "${XENON_ROOT}/thirdparty/fmt/include" "${SCDA_LINUX_DEPS}/include/vkd3d")
+target_link_directories(scda PRIVATE "${SCDA_LINUX_DEPS}/lib")
+target_link_libraries(scda PRIVATE scda_ppc scda_xma vkd3d-shader pthread dl)
+set_target_properties(scda PROPERTIES BUILD_RPATH "${SCDA_LINUX_DEPS}/lib")
+target_compile_definitions(scda PRIVATE SCDA_EXPECTED_IMAGE_SHA256="${SCDA_EXPECTED_IMAGE_SHA256}"
+    FMT_HEADER_ONLY SCDA_VERSION="${PROJECT_VERSION}" SCDA_UPDATE_REPO="${SCDA_UPDATE_REPO}"
+    SCDA_UPDATE_FORGE_REPO="${SCDA_UPDATE_FORGE_REPO}")

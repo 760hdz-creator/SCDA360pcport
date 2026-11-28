@@ -1,7 +1,7 @@
 // Hand-written xboxkrnl/xam HLE. Every import not defined here gets a logging stub
 // from tools/gen_import_stubs.py (imports_stubs.cpp). Semantics follow UnleashedRecomp
 // (GPL-3.0) where it implements the same export.
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <atomic>
 #include <cstring>
 #include <mutex>

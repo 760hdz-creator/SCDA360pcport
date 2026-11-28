@@ -1,7 +1,7 @@
 // XAM enumerators, XMsg requests and XOVERLAPPED completion. Semantics follow Xenia (BSD).
 // shortcut: XMsg requests succeed without doing anything. Content enumerators (content.cpp) return
 // their items; any other enumeration returns none.
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <algorithm>
 #include <atomic>
 #include <cstdio>

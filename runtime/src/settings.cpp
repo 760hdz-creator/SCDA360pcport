@@ -1,5 +1,7 @@
-#include <windows.h>
+#include <platform/win32_compat.h>
+#ifdef _WIN32
 #include <shlobj.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -327,7 +329,12 @@ bool SaveSetting(const std::filesystem::path& ini, const std::string& section, c
         if (!out)
             return false;
     }
+#ifdef _WIN32
     return MoveFileExW(tmp.c_str(), ini.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+    std::filesystem::rename(tmp, ini, ec);
+    return !ec;
+#endif
 }
 
 std::filesystem::path SettingsPath()
@@ -335,10 +342,14 @@ std::filesystem::path SettingsPath()
     // SCDA_SETTINGS=<file>: another settings.ini (unattended test runs never touch the user's).
     if (const char* file = getenv("SCDA_SETTINGS"); file && *file)
         return file;
+#ifdef _WIN32
     PWSTR local = nullptr;
     std::filesystem::path p;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)))
         p = std::filesystem::path(local) / "SCDARecomp" / "settings.ini";
     CoTaskMemFree(local);
     return p;
+#else
+    return LinuxDataDir() / "SCDARecomp" / "settings.ini";
+#endif
 }
