@@ -2,6 +2,7 @@
 #ifndef _WIN32
 #include <platform/win32_compat.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -23,6 +24,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
+#include <xmmintrin.h>
 
 namespace
 {
@@ -287,7 +289,10 @@ void* ThreadEntry(void* p)
         o->started = !o->terminated;
     }
     if (o->started)
+    {
+        _mm_setcsr(0x1F80);
         o->start(o->arg);
+    }
     {
         std::lock_guard lock(g_sync);
         o->signaled = true;
@@ -335,6 +340,19 @@ int ToProt(DWORD p)
     case PAGE_READONLY: return PROT_READ;
     default: return PROT_READ | PROT_WRITE;
     }
+}
+
+// errno of a failed path operation -> Win32 error; ENOENT is PATH_NOT_FOUND when the parent
+// directory is missing (as Windows reports it), FILE_NOT_FOUND otherwise.
+DWORD PathError(int e, const std::string& path)
+{
+    if (e != ENOENT)
+        return Errno2Win(e);
+    const size_t slash = path.find_last_of('/');
+    struct stat st;
+    if (slash != std::string::npos && slash > 0 && (stat(path.substr(0, slash).c_str(), &st) != 0 || !S_ISDIR(st.st_mode)))
+        return ERROR_PATH_NOT_FOUND;
+    return ERROR_FILE_NOT_FOUND;
 }
 
 bool Mapped(uintptr_t a)
@@ -619,8 +637,15 @@ DWORD SuspendThread(HANDLE h)
     {
         if (o == t_thread)
         {
-            o->suspendCount--;
-            return DWORD(-1); // self-suspend is not used
+            // Self-suspend (the loading-screen thread parks itself until the main thread resumes
+            // it, sub_821E2208): block until ResumeThread brings the count back to 0.
+            o->inHandler = true;
+            lock.unlock();
+            while (sem_wait(&o->resume) != 0) {}
+            if (o->terminated)
+                for (;;) pause(); // TerminateThread while parked: never runs again
+            o->inHandler = false;
+            return prev;
         }
         // Signal and wait under g_sync: the target cannot exit (its exit takes g_sync) and
         // the handler takes no lock.
@@ -946,7 +971,7 @@ HANDLE CreateFileA(const char* path, DWORD access, DWORD, void*, DWORD dispositi
     const int fd = open(host.c_str(), flags, 0644);
     if (fd < 0)
     {
-        t_lastError = Errno2Win(errno);
+        t_lastError = PathError(errno, host);
         return INVALID_HANDLE_VALUE;
     }
     auto* o = new Object{ Kind::File };
@@ -1075,9 +1100,10 @@ BOOL SetFileInformationByHandle(HANDLE h, FILE_INFO_BY_HANDLE_CLASS cls, void* i
 DWORD GetFileAttributesA(const char* path)
 {
     struct stat st;
-    if (stat(HostPath(path).c_str(), &st) != 0)
+    const std::string host = HostPath(path);
+    if (stat(host.c_str(), &st) != 0)
     {
-        t_lastError = Errno2Win(errno);
+        t_lastError = PathError(errno, host);
         return INVALID_FILE_ATTRIBUTES;
     }
     return S_ISDIR(st.st_mode) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
@@ -1114,6 +1140,13 @@ HANDLE FindFirstFileA(const char* pattern, WIN32_FIND_DATAA* data)
         if (mask == "*.*" || fnmatch(mask.c_str(), Lower(e->d_name).c_str(), 0) == 0)
             o->names.push_back(e->d_name); // "." and ".." included like Windows
     closedir(d);
+    std::sort(o->names.begin(), o->names.end(), [](const std::string& a, const std::string& b)
+    {
+        const bool da = a == "." || a == "..", db = b == "." || b == "..";
+        if (da != db)
+            return da;
+        return strcasecmp(a.c_str(), b.c_str()) < 0;
+    });
     if (!FillFind(o, data))
     {
         delete o;

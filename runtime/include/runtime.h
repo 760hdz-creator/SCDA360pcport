@@ -37,16 +37,21 @@ bool ProfileSignedIn();
 // Defines the host side of an imported guest function (name matches ppc_recomp_shared.h).
 // C++ linkage: generated code declares imports with PPC_EXTERN_FUNC. The body runs inside a
 // TitleImportScope (title.h): a title thread being stopped for a relaunch exits at entry.
+// SCDA_TRACE_IMPORTS=1: one line per import call of a title thread at its return (guest thread,
+// name, lr, r3-r5 in, r3 out), consecutive repeats of one import on a thread collapsed.
 struct TitleImportScope
 {
-    TitleImportScope();
+    TitleImportScope(const char* name, PPCContext& ctx);
     ~TitleImportScope();
+    const char* name;
+    PPCContext& ctx;
+    uint32_t in[4];
 };
 #define SCDA_IMPORT(name)                                                       \
     static void scda_import_##name(PPCContext& __restrict ctx, uint8_t* base); \
     PPC_FUNC(__imp__##name)                                                     \
     {                                                                           \
-        TitleImportScope scope;                                                 \
+        TitleImportScope scope(#name, ctx);                                     \
         scda_import_##name(ctx, base);                                          \
     }                                                                           \
     static void scda_import_##name([[maybe_unused]] PPCContext& __restrict ctx, [[maybe_unused]] uint8_t* base)

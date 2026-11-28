@@ -35,7 +35,19 @@ PPC_FUNC(sub_821F33A8)
     TimedWait(__imp__sub_821F33A8, 0x821F33A8, ctx, base);
 }
 PPC_FUNC(sub_821F3440) { TimedWait(__imp__sub_821F3440, 0x821F3440, ctx, base); }
-PPC_FUNC(sub_821F4088) { TimedWait(__imp__sub_821F4088, 0x821F4088, ctx, base); }
+// sub_821F4088(device, fence, flags) waits until the fence word *(*(device + 10768)) passes fence
+// (device + 10780 = last fence issued). SCDA_TRACE_GPU_WAIT=1: log each wait over 100 ms.
+PPC_FUNC(sub_821F4088)
+{
+    static const bool trace = getenv("SCDA_TRACE_GPU_WAIT") != nullptr;
+    const uint32_t dev = ctx.r3.u32, fence = ctx.r4.u32;
+    const ULONGLONG t0 = trace ? GetTickCount64() : 0;
+    TimedWait(__imp__sub_821F4088, 0x821F4088, ctx, base);
+    if (trace && GetTickCount64() - t0 > 100)
+        RuntimeLog("[gpuwait] fence 0x%X took %llu ms: word 0x%08X (at 0x%08X) issued 0x%X\n", fence,
+            (unsigned long long)(GetTickCount64() - t0), PPC_LOAD_U32(PPC_LOAD_U32(dev + 10768)), PPC_LOAD_U32(dev + 10768),
+            PPC_LOAD_U32(dev + 10780));
+}
 PPC_FUNC(sub_8220A638) { TimedWait(__imp__sub_8220A638, 0x8220A638, ctx, base); }
 
 // sub_821FA428 is one iteration of D3D's GPU spin-wait (8x db16cyc, then a 5 s hang check; r3 = 1

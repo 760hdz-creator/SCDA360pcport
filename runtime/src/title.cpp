@@ -77,8 +77,17 @@ void TitleCheckExit()
 
 // Only the owning thread writes its depth (the manager reads it after a synchronous suspend):
 // plain relaxed load/store, no locked read-modify-write on every import call.
-TitleImportScope::TitleImportScope()
+static const bool g_traceImports = getenv("SCDA_TRACE_IMPORTS") != nullptr;
+
+TitleImportScope::TitleImportScope(const char* n, PPCContext& c) : name(n), ctx(c)
 {
+    if (g_traceImports)
+    {
+        in[0] = c.r3.u32;
+        in[1] = c.r4.u32;
+        in[2] = c.r5.u32;
+        in[3] = uint32_t(c.lr);
+    }
     if (t_self)
     {
         TitleCheckExit();
@@ -88,6 +97,21 @@ TitleImportScope::TitleImportScope()
 
 TitleImportScope::~TitleImportScope()
 {
+    if (g_traceImports && t_self)
+    {
+        static std::atomic<uint32_t> lines;
+        thread_local const char* last;
+        thread_local uint32_t repeats;
+        if (name == last)
+            repeats++;
+        else if (lines++ < 400000)
+        {
+            RuntimeLog("[imp] T%u %s lr %08X r3 %08X r4 %08X r5 %08X -> %08X%s\n", t_self->id, name, in[3], in[0], in[1], in[2],
+                ctx.r3.u32, repeats ? " (after repeats)" : "");
+            repeats = 0;
+            last = name;
+        }
+    }
     if (t_self)
         t_self->importDepth.store(t_self->importDepth.load(std::memory_order_relaxed) - 1, std::memory_order_relaxed);
 }

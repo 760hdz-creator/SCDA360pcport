@@ -118,7 +118,9 @@ SCDA_IMPORT(RtlLeaveCriticalSection)
         return;
     auto owner = CsOwner(cs);
     owner.store(0);
-    owner.notify_one();
+    // Pairs with RtlEnterCriticalSection's WaitOnAddress (std::atomic notify is the same call with
+    // MSVC's STL, but not with libstdc++, whose notify skips waiters it did not register).
+    WakeByAddressSingle(GuestPtr(cs + 0x18));
     // The movie/loading-screen thread loop (sub_821BF770) polls its player under this lock with no
     // wait at all while no loading screen is up, i.e. all through gameplay: one host core at ~90%
     // (issue #4). Its idle-path leave returns to 0x821BF92C; sleep there, outside the lock.
