@@ -221,6 +221,7 @@ static void RenderThread(DisplaySettings s)
         RuntimeLog("[window] no Direct3D 11 device\n");
         return;
     }
+    RuntimeLog("[window] frame rate cap %u fps (vsync %d)\n", s.frameRate, s.vsync ? 1 : 0);
     OverlayAttach(renderer, hwnd, s);
     Frame frame;
     DWORD lastTitle = 0;

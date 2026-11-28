@@ -11,6 +11,10 @@ struct DisplaySettings
     uint32_t scale = 1; // internal resolution = 1280x720 * scale (1..4)
     enum Mode { Windowed, Borderless, Fullscreen } mode = Windowed;
     bool vsync = true;
+    // Frame rate cap ([Display] FrameRate=30|60). The title flips every 2nd guest vblank: 30 = the
+    // console's 60 Hz vblank; 60 = 240 Hz vblank + host limiter (overlay.cpp Apply). Game time is
+    // real time (walk speed measured equal at 30 and 60), so 60 only makes frames smoother.
+    uint32_t frameRate = 30;
     uint32_t anisotropy = 1; // minimum anisotropic filtering for linear-filtered textures (1 = off .. 16)
     // Quality of life, off by default (authentic): goggle vision modes without the scanline overlay
     // and without the thermal/EMF noise displacement ([Display] CleanGoggles=1).

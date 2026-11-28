@@ -18,6 +18,15 @@ TEST(settings_defaults_when_missing)
     CHECK(!s.cleanGoggles); // authentic goggle overlay unless asked
     CHECK(!s.drawBackFaces); // console culling by default (mirrors need it)
     CHECK_EQ(s.fov, 75u);   // the game's own field of view
+    CHECK_EQ(s.frameRate, 30u); // the console's cap
+}
+
+TEST(settings_frame_rate)
+{
+    CHECK_EQ(LoadDisplaySettings(Ini("[Display]\nFrameRate=60\n")).frameRate, 60u);
+    CHECK_EQ(LoadDisplaySettings(Ini("[Display]\nFrameRate=30\n")).frameRate, 30u);
+    CHECK_EQ(LoadDisplaySettings(Ini("[Display]\nFrameRate=144\n")).frameRate, 30u);
+    CHECK_EQ(LoadDisplaySettings(Ini("[Display]\nFrameRate=banana\n")).frameRate, 30u);
 }
 
 TEST(settings_parsed)

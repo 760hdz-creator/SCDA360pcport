@@ -948,6 +948,22 @@ PPC_FUNC(sub_82A66FC0)
 {
     static DWORD s_last;
     const uint32_t o = ctx.r3.u32, mix = PPC_LOAD_U32(o + 560);
+    // SCDA_TRACE_POS=<ms>: listener position with host seconds every <ms> (game speed checks at
+    // different frame rates: units per second must match).
+    static const DWORD posMs = getenv("SCDA_TRACE_POS") ? DWORD(atoi(getenv("SCDA_TRACE_POS"))) : 0;
+    static DWORD s_lastPos;
+    if (posMs && PPC_LOAD_U32(o + 216) && GetTickCount() - s_lastPos >= posMs)
+    {
+        s_lastPos = GetTickCount();
+        const uint32_t l = PPC_LOAD_U32(PPC_LOAD_U32(o + 216) + 4320);
+        auto f = [&](uint32_t a) {
+            union { uint32_t u; float f; } v{PPC_LOAD_U32(a)};
+            return v.f;
+        };
+        if (l)
+            fprintf(stderr, "[pos] t %.3f %g %g %g rot %d %d %d\n", GetTickCount64() / 1000.0, f(l + 932), f(l + 936), f(l + 940),
+                    int32_t(PPC_LOAD_U32(l + 944)), int32_t(PPC_LOAD_U32(l + 948)), int32_t(PPC_LOAD_U32(l + 952)));
+    }
     if (Enabled() && mix && PPC_LOAD_U32(o + 888) && GetTickCount() - s_last > 5000)
     {
         s_last = GetTickCount();

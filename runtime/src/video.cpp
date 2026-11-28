@@ -1,8 +1,11 @@
 // Vd* (video) kernel HLE: records the GPU setup for the command processor and reports
 // a 1280x720 widescreen display. Struct layouts follow Xenia's xboxkrnl_video.cc (BSD).
 #include <windows.h>
+#include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <gpu_state.h>
+#include <interrupts.h>
 #include <runtime.h>
 
 GpuState& Gpu()
@@ -122,6 +125,47 @@ SCDA_IMPORT(VdGetSystemCommandBuffer)
     if (ctx.r4.u32) GuestStore32(ctx.r4.u32, 0xBEEF0000);
 }
 
+// Host frame limiter for FrameRate above 30 (VideoSetFrameLimit): the guest vblank then runs at 4x the
+// cap, so the title's 2-vblank flip interval alone would allow 2x the cap; this wait holds swaps to
+// the cap on an even clock. Finer vblanks let a frame that misses 16.7 ms show at 20 ms instead of
+// waiting for the next 33 ms slot. SCDA_FRAME_LIMIT=<hz> overrides (0 = off).
+static std::atomic<uint32_t> g_frameLimitHz;
+static const long g_frameLimitEnv = getenv("SCDA_FRAME_LIMIT") ? atol(getenv("SCDA_FRAME_LIMIT")) : -1;
+
+void VideoSetFrameLimit(uint32_t hz) { g_frameLimitHz = hz; }
+
+static void VideoFrameLimit()
+{
+    const uint32_t hz = g_frameLimitEnv >= 0 ? uint32_t(g_frameLimitEnv) : g_frameLimitHz.load();
+    static LARGE_INTEGER freq = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return f; }();
+    static LONGLONG next;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    if (!hz)
+    {
+        next = 0;
+        return;
+    }
+    const LONGLONG period = freq.QuadPart / hz;
+    if (next && now.QuadPart < next)
+    {
+        // Sleep to ~1.5 ms before the deadline, then spin (Sleep granularity is 1 ms at best).
+        for (;;)
+        {
+            QueryPerformanceCounter(&now);
+            const LONGLONG left = next - now.QuadPart;
+            if (left <= 0)
+                break;
+            if (left > freq.QuadPart * 3 / 2000)
+                Sleep(1);
+            else
+                YieldProcessor();
+        }
+    }
+    // Deadline-based (no drift); a late frame restarts the clock instead of bursting to catch up.
+    next = (next && now.QuadPart - next < period) ? next + period : now.QuadPart + period;
+}
+
 // VdSwap(BufferPtr, ...): the game reserved 64 ring dwords at BufferPtr for the kernel's swap
 // packet. Fill them with one NOP carrying kSwapMarker so the command processor flags the swap
 // when it reaches this point in the stream. r4 points at the frontbuffer's texture fetch
@@ -134,6 +178,7 @@ SCDA_IMPORT(VdSwap)
     // Bounded wait so a stopped interrupt thread can never deadlock the caller.
     for (int i = 0; i < 100 && Gpu().swapsSubmitted.load() > Gpu().swapsSeen.load() + 2; i++)
         Sleep(1);
+    VideoFrameLimit();
     Gpu().swapsSubmitted++;
     GuestStore32(buffer, 0xC0000000u | (62u << 16) | (0x10u << 8)); // type 3 NOP, 63 payload dwords
     GuestStore32(buffer + 4, kSwapMarker);

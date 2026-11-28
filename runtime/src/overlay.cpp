@@ -18,6 +18,7 @@
 #include <pad.h>
 #include <prompts.h>
 #include <fov.h>
+#include <interrupts.h>
 #include <runtime.h>
 #include <achievements.h>
 #include <map>
@@ -83,6 +84,11 @@ void Apply(const DisplaySettings& s)
     if (const uint32_t scale = EffectiveScale(s); scale != g_renderer->Scale())
         g_renderer->SetScale(scale);
     g_renderer->SetVsync(s.vsync);
+    // The title flips every 2nd vblank: 30 = the console (60 Hz, no host limit). Above 30 the vblank
+    // runs at 4x the cap and VdSwap holds swaps to the cap, so a frame that misses 16.7 ms shows at
+    // ~20 ms instead of the next 33 ms slot (Jail 43 -> 59 fps, Okhotsk 2 44 -> 50).
+    InterruptsSetVblankRate(s.frameRate > 30 ? s.frameRate * 4 : 60);
+    VideoSetFrameLimit(s.frameRate > 30 ? s.frameRate : 0);
     g_renderer->SetAnisotropy(s.anisotropy);
     g_renderer->SetCleanGoggles(s.cleanGoggles);
     g_renderer->SetDrawBackFaces(s.drawBackFaces);
@@ -101,6 +107,8 @@ void Save(const DisplaySettings& before, const DisplaySettings& after)
         save("Mode", kModeIni[after.mode]);
     if (before.vsync != after.vsync)
         save("VSync", after.vsync ? "1" : "0");
+    if (before.frameRate != after.frameRate)
+        save("FrameRate", std::to_string(after.frameRate));
     if (before.anisotropy != after.anisotropy)
         save("Anisotropy", std::to_string(after.anisotropy));
     if (before.cleanGoggles != after.cleanGoggles)
@@ -156,6 +164,10 @@ void DisplayTab(DisplaySettings& s)
     if (monitors > 1)
         Hint("Which monitor the game opens on. Applies the next time the game starts.");
     ImGui::Checkbox("VSync", &s.vsync);
+    bool fps60 = s.frameRate == 60;
+    if (ImGui::Checkbox("60 FPS", &fps60))
+        s.frameRate = fps60 ? 60 : 30;
+    Hint("Off = 30 fps, as on the console. Game speed stays the same; the busiest scenes may not reach 60.");
     ImGui::BeginDisabled(s.upscaling != DisplaySettings::UpOff);
     int scale = int(s.scale);
     const std::string label = Resolution(s.scale);

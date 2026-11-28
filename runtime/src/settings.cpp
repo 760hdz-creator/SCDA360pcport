@@ -101,6 +101,12 @@ DisplaySettings LoadDisplaySettings(const std::filesystem::path& ini)
         }
         else if (key == "vsync")
             s.vsync = Truthy(value);
+        else if (key == "framerate")
+        {
+            const int v = atoi(value.c_str());
+            if (v == 30 || v == 60)
+                s.frameRate = uint32_t(v);
+        }
         else if (key == "anisotropy")
         {
             int v = atoi(value.c_str());

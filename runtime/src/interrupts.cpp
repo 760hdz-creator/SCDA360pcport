@@ -61,6 +61,15 @@ static bool Vsync(PPCContext& ctx)
 
 bool VsyncForTest(PPCContext& ctx) { return Vsync(ctx); }
 
+static const LONGLONG g_vblankEnv = getenv("SCDA_VBLANK_HZ") ? std::clamp(atoll(getenv("SCDA_VBLANK_HZ")), 30LL, 1000LL) : 0;
+static std::atomic<LONGLONG> g_vblankHz{ g_vblankEnv ? g_vblankEnv : 60 };
+
+void InterruptsSetVblankRate(uint32_t hz)
+{
+    if (!g_vblankEnv && hz >= 30 && hz <= 480)
+        g_vblankHz = hz;
+}
+
 // A title thread (title.h): it stops with the title and InterruptsStart runs it again for the next
 // instance, on the same guest context (service region, allocated once).
 static DWORD WINAPI InterruptThread(void*)
@@ -79,12 +88,12 @@ static DWORD WINAPI InterruptThread(void*)
     LARGE_INTEGER freq, next, now;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&next);
-    // SCDA_VBLANK_HZ=<n> (benchmarks only): faster vblanks lift the title's 30 fps cap, so frame
-    // throughput (not the cap) is measured. Game timing is wrong with it.
-    static const LONGLONG hz = getenv("SCDA_VBLANK_HZ") ? std::clamp(atoll(getenv("SCDA_VBLANK_HZ")), 30LL, 1000LL) : 60;
-    const LONGLONG period = freq.QuadPart / hz;
+    // Rate from InterruptsSetVblankRate (FrameRate setting) or SCDA_VBLANK_HZ. Game time follows
+    // the real clock, not vblanks (walk speed equal at 30 and 60 fps), so faster vblanks only lift
+    // the title's frame cap. Read every pass: the F1 menu changes it live.
     for (;;)
     {
+        const LONGLONG period = freq.QuadPart / g_vblankHz.load(std::memory_order_relaxed);
         if (g_paused)
         {
             TitleSleep(1);

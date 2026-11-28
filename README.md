@@ -174,6 +174,9 @@ Taken from the current build (November 2026) on Windows at `Scale=2` (2560x1440)
 **Known issues**
 
 - All levels tested hold the game's 30 fps limit, including New York's busiest areas (Scale 3, RTX 4080 SUPER).
+- 60 fps (`FrameRate=60`, off by default): most levels hold 57-60 (RTX 4080 SUPER, Scale 1). The heaviest scenes
+  don't yet: Okhotsk storm and Kinshasa 1 run ~50, New York 2 ~36. Pre-rendered movies stay at 30 fps (they were
+  made at 30). Game speed is the same at 30 and 60.
 - No ultrawide support yet. 21:9 and 32:9 are planned.
 - Above `Scale=1`, a post-processing effect can miss the very last row or column of pixels, and a faint line can
   show up about a third of the way down the screen.
@@ -235,6 +238,7 @@ Scale=2
 Anisotropy=16
 Mode=borderless
 VSync=1
+FrameRate=30
 CleanGoggles=0
 AntiAliasing=Off
 Sharpening=0
@@ -264,6 +268,7 @@ AutoInstall=0
 - `Scale` (1-4): the game renders at 1280x720 times this number, then shrinks it to your window. 2 = 2560x1440.
 - `Anisotropy` (1-16): keeps floors and walls sharp when you look at them at an angle.
 - `Mode`: `windowed`, `borderless` or `fullscreen`.
+- `FrameRate`: `30` (as on the console) or `60`. Also in F1 > Display ("60 FPS").
 - `CleanGoggles=1`: no scanlines or noise in the goggle views.
 - `FOV` (60-110): field of view.
 - `Brightness`, `Gamma` (0.5-2.0, 1.0 = as on the console): `Gamma` above 1 makes dark areas easier to see.
