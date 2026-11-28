@@ -1,5 +1,7 @@
-#include <windows.h>
+#include <platform/win32_compat.h>
+#ifdef _WIN32
 #include <psapi.h>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -15,10 +17,15 @@
 #include <gpu/shader_compiler.h>
 #include <host_window.h>
 #include <input.h>
+#ifdef _WIN32
 #include <overlay.h>
+#endif
 #include <runtime.h>
 
 
+#ifndef _WIN32
+#include <platform/sdl_window.inc>
+#else
 // The n-th display (0 = primary, then the others in EnumDisplayMonitors order); the primary when
 // there is no such display.
 static HMONITOR DisplayMonitor(uint32_t n)
@@ -206,14 +213,21 @@ static void WindowThread(DisplaySettings s)
     }
 }
 
+#endif // _WIN32
+
 static void RenderThread(DisplaySettings s)
 {
     RuntimeLog("[thread] renderer host %lu\n", GetCurrentThreadId());
     while (!g_hwnd.load())
         Sleep(1);
     HWND hwnd = g_hwnd.load();
+#ifdef _WIN32
     RECT rc;
     GetClientRect(hwnd, &rc);
+#else
+    struct { uint32_t right, bottom; } rc;
+    HostClientSize(hwnd, rc.right, rc.bottom);
+#endif
     D3D11Renderer renderer;
     renderer.SetCleanGoggles(s.cleanGoggles);
     if (!renderer.Init(hwnd, rc.right, rc.bottom, s.vsync, UpscalingScale(s.upscaling, uint32_t(rc.bottom), s.scale), s.anisotropy))
@@ -223,7 +237,9 @@ static void RenderThread(DisplaySettings s)
     }
     RuntimeLog("[window] frame rate cap %u fps (vsync %d, guest vblank %u Hz, host limit %u)\n", s.frameRate, s.vsync ? 1 : 0,
                s.frameRate > 30 ? s.frameRate * 4 : 60, s.frameRate > 30 ? s.frameRate : 0);
+#ifdef _WIN32
     OverlayAttach(renderer, hwnd, s);
+#endif
     Frame frame;
     DWORD lastTitle = 0;
     for (;;)
@@ -384,14 +400,24 @@ static void RenderThread(DisplaySettings s)
                         last[i] = v;
                     }
             }
+#ifdef _WIN32
             wchar_t title[200];
             swprintf(title, 200, L"Splinter Cell: Double Agent Recomp - frame %llu draws %u (drawn %u skipped %u) resolves %u shaders %u compiled %u failed %u",
                 (unsigned long long)frame.stats.frame, frame.stats.draws, renderer.LastDrawn(), renderer.LastSkipped(),
                 frame.stats.resolves, frame.stats.shaders,
                 ShaderCompilerReadyCount(), ShaderCompilerFailedCount());
             SetWindowTextW(hwnd, title);
+#else
+            char title[200];
+            snprintf(title, sizeof(title), "Splinter Cell: Double Agent Recomp - frame %llu draws %u (drawn %u skipped %u) resolves %u shaders %u compiled %u failed %u",
+                (unsigned long long)frame.stats.frame, frame.stats.draws, renderer.LastDrawn(), renderer.LastSkipped(),
+                frame.stats.resolves, frame.stats.shaders,
+                ShaderCompilerReadyCount(), ShaderCompilerFailedCount());
+            HostSetTitle(hwnd, title);
+#endif
             // Leak watch: host memory and handles once a minute.
             static ULONGLONG lastMem = 0;
+#ifdef _WIN32
             if (GetTickCount64() - lastMem > 60000)
             {
                 lastMem = GetTickCount64();
@@ -402,6 +428,9 @@ static void RenderThread(DisplaySettings s)
                 RuntimeLog("[mem] %.0f s: working set %zu MB, private %zu MB, handles %lu\n", (GetTickCount64() - startTick) / 1000.0,
                     size_t(pmc.WorkingSetSize >> 20), size_t(pmc.PrivateUsage >> 20), handles);
             }
+#else
+            (void)lastMem;
+#endif
         }
     }
 }

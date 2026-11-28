@@ -127,14 +127,15 @@ static uint32_t WaitResult(DWORD r)
 }
 
 
-// SCDA_TRACE_SYNC=1: log waits/signals with the guest thread id and lr (first 4000 lines).
+// SCDA_TRACE_SYNC=1: log waits/signals with the guest thread id and lr (first 200000 lines; a
+// thread repeating its last call on the same handle is logged once). =2: every call.
 static void TraceSync(const char* what, PPCContext& ctx, uint32_t handle)
 {
-    static const bool on = getenv("SCDA_TRACE_SYNC") != nullptr;
+    static const int level = getenv("SCDA_TRACE_SYNC") ? std::max(1, atoi(getenv("SCDA_TRACE_SYNC"))) : 0;
     static std::atomic<int> lines;
     static thread_local uint64_t last;
     uint64_t key = (uint64_t(handle) << 32) | uint32_t(uintptr_t(what));
-    if (!on || key == last || lines++ > 200000)
+    if (!level || (level < 2 && key == last) || lines++ > 200000)
         return;
     last = key;
     uint32_t teb = GuestLoad32(ctx.r13.u32 + 0x100);

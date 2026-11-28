@@ -1,4 +1,4 @@
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <runtime.h>
 
 // Issue #4 (one host core pinned during gameplay): the title's timer/work thread loop sub_821A01A0

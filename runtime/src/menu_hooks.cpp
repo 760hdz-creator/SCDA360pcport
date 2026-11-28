@@ -2,7 +2,7 @@
 // button (B_Adjust_display) becomes EXTRA SETTINGS: its label is rewritten where the localizer hands
 // it out, and a click on it opens the F1 menu instead of the calibration page (BRIGHTNESS and CONTRAST
 // stay on the OPTIONS page itself). SCDA_NATIVE_CALIBRATION=1 keeps the game's own button.
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <cstdlib>
 #include <cstring>
 #include <runtime.h>

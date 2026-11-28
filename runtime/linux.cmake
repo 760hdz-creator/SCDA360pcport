@@ -45,15 +45,23 @@ set(SCDA_LINUX_SOURCES
     src/gpu/xenos/shader_recompiler.cpp
     src/gpu/xenos/shader_recompiler_raw.cpp
     src/gpu/xenos/translate.cpp
+    src/host_window.cpp
+    src/gpu/d3d11_renderer.cpp
+    src/audio_trace.cpp
+    src/idle_sleep.cpp
+    src/menu_hooks.cpp
+    src/wait_trace.cpp
+    src/xma_xaudio.cpp
     src/platform/win32_compat.cpp
     src/platform/linux_stubs.cpp)
 add_executable(scda ${SCDA_LINUX_SOURCES})
 # Built deps (docs/linux_plan.md): SDL3, DXVK native, vkd3d-shader under SCDA_LINUX_DEPS.
 set(SCDA_LINUX_DEPS "$ENV{HOME}/deps/prefix" CACHE PATH "prefix holding SDL3, DXVK native and vkd3d")
-target_include_directories(scda PRIVATE include src "${XENON_ROOT}/thirdparty/fmt/include" "${SCDA_LINUX_DEPS}/include/vkd3d")
+target_include_directories(scda PRIVATE include src src/platform/linux_include "${SCDA_LINUX_DEPS}/include" "${XENON_ROOT}/thirdparty/fmt/include" "${SCDA_LINUX_DEPS}/include/vkd3d" "${SCDA_LINUX_DEPS}/include/dxvk")
 target_link_directories(scda PRIVATE "${SCDA_LINUX_DEPS}/lib")
-target_link_libraries(scda PRIVATE scda_ppc scda_xma vkd3d-shader pthread dl)
-set_target_properties(scda PROPERTIES BUILD_RPATH "${SCDA_LINUX_DEPS}/lib")
+target_link_directories(scda PRIVATE "${SCDA_LINUX_DEPS}/lib/x86_64-linux-gnu")
+target_link_libraries(scda PRIVATE scda_ppc scda_xma vkd3d-shader dxvk_d3d11 dxvk_dxgi SDL3 pthread dl)
+set_target_properties(scda PROPERTIES BUILD_RPATH "${SCDA_LINUX_DEPS}/lib;${SCDA_LINUX_DEPS}/lib/x86_64-linux-gnu")
 target_compile_definitions(scda PRIVATE SCDA_EXPECTED_IMAGE_SHA256="${SCDA_EXPECTED_IMAGE_SHA256}"
     FMT_HEADER_ONLY SCDA_VERSION="${PROJECT_VERSION}" SCDA_UPDATE_REPO="${SCDA_UPDATE_REPO}"
     SCDA_UPDATE_FORGE_REPO="${SCDA_UPDATE_FORGE_REPO}")

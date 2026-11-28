@@ -19,48 +19,21 @@
 #include <string>
 #include <strings.h>
 
-typedef uint32_t DWORD;
-typedef int BOOL;
-typedef int32_t LONG;
-typedef uint32_t ULONG;
-typedef uint32_t UINT;
-typedef uint16_t WORD;
-typedef int16_t SHORT;
-typedef uint8_t BYTE;
-typedef int64_t LONGLONG;
-typedef uint64_t ULONGLONG;
+// Base types, LARGE_INTEGER, TRUE/FALSE, WAIT_* basics, S_OK/SUCCEEDED/FAILED, INVALID_HANDLE_VALUE:
+// from DXVK native (include/dxvk), so these files and the D3D11 headers share one definition.
+// Its WCHAR is wchar_t (4 bytes): guest UTF-16 text never goes through WCHAR here.
+#include <windows_base.h>
+
 typedef uint64_t DWORD64;
 typedef uint64_t ULONG64;
-typedef size_t SIZE_T;
-typedef intptr_t LONG_PTR;
-typedef uintptr_t ULONG_PTR;
-typedef void* HANDLE;
-typedef void* PVOID;
-typedef void* LPVOID;
-typedef const void* LPCVOID;
-typedef char CHAR;
 typedef const char* LPCSTR;
-typedef char16_t WCHAR; // 2 bytes like Windows (wchar_t is 4 here)
-typedef int32_t HRESULT;
-typedef DWORD* LPDWORD;
 
-#define WINAPI
-#define TRUE 1
-#define FALSE 0
 #define MAX_PATH 260
 #define INFINITE 0xFFFFFFFFu
-#define WAIT_OBJECT_0 0u
 #define WAIT_ABANDONED_0 0x80u
 #define WAIT_IO_COMPLETION 0xC0u
-#define WAIT_TIMEOUT 258u
-#define WAIT_FAILED 0xFFFFFFFFu
-#define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
 #define CREATE_SUSPENDED 0x4u
 #define STACK_SIZE_PARAM_IS_A_RESERVATION 0x10000u
-#define DUPLICATE_SAME_ACCESS 0x2u
-#define S_OK 0
-#define SUCCEEDED(hr) ((HRESULT)(hr) >= 0)
-#define FAILED(hr) ((HRESULT)(hr) < 0)
 
 #define ERROR_SUCCESS 0u
 #define ERROR_FILE_NOT_FOUND 2u
@@ -72,13 +45,6 @@ typedef DWORD* LPDWORD;
 #define ERROR_HANDLE_EOF 38u
 #define ERROR_FILE_EXISTS 80u
 #define ERROR_ALREADY_EXISTS 183u
-
-typedef union _LARGE_INTEGER
-{
-    struct { DWORD LowPart; LONG HighPart; };
-    struct { DWORD LowPart; LONG HighPart; } u;
-    LONGLONG QuadPart;
-} LARGE_INTEGER;
 
 typedef struct _FILETIME
 {
@@ -170,6 +136,33 @@ typedef struct _TIME_ZONE_INFORMATION
 DWORD GetTimeZoneInformation(TIME_ZONE_INFORMATION* tz);
 BOOL FileTimeToSystemTime(const FILETIME* ft, SYSTEMTIME* st); // UTC, Gregorian
 BOOL SystemTimeToFileTime(const SYSTEMTIME* st, FILETIME* ft);
+
+// --- BMP headers (packed like wingdi.h) ---
+#pragma pack(push, 2)
+typedef struct tagBITMAPFILEHEADER
+{
+    WORD bfType;
+    DWORD bfSize;
+    WORD bfReserved1;
+    WORD bfReserved2;
+    DWORD bfOffBits;
+} BITMAPFILEHEADER;
+#pragma pack(pop)
+typedef struct tagBITMAPINFOHEADER
+{
+    DWORD biSize;
+    LONG biWidth;
+    LONG biHeight;
+    WORD biPlanes;
+    WORD biBitCount;
+    DWORD biCompression;
+    DWORD biSizeImage;
+    LONG biXPelsPerMeter;
+    LONG biYPelsPerMeter;
+    DWORD biClrUsed;
+    DWORD biClrImportant;
+} BITMAPINFOHEADER;
+static_assert(sizeof(BITMAPFILEHEADER) == 14 && sizeof(BITMAPINFOHEADER) == 40);
 
 // --- keyboard (Windows virtual-key codes; the SDL3 host window maps scancodes to them) ---
 #define VK_LBUTTON 0x01

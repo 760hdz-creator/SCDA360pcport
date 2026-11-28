@@ -2,7 +2,7 @@
 // one decoded segment to a stream owner, which copies it into its main ring (owner+108) via
 // sub_82587C18(ring, src, len); the voice side reads it back with sub_825879F8. Every 2 s each owner's segment count, byte total and peak
 // |sample| (16-bit big-endian) is logged, so silent owners show up as peak 0.
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <cstdio>
 #include <cstdlib>
 #include <map>

@@ -30,9 +30,20 @@ using Clock = std::chrono::steady_clock;
 
 thread_local DWORD t_lastError;
 
+struct Object;
+
+// A blocked wait. Signals satisfy it at signal time (Win32: SetEvent wakes the threads waiting
+// at that moment even if the event is reset right after; an auto-reset event or a semaphore
+// count goes to the first waiter in line), so the waiter only sleeps until done is set.
 struct Waiter
 {
     std::condition_variable cv;
+    Object* const* objs = nullptr;
+    DWORD count = 0;
+    bool waitAll = false;
+    DWORD self = 0;
+    bool done = false;
+    DWORD result = WAIT_TIMEOUT;
 };
 
 enum class Kind { Event, Semaphore, Mutex, Thread, Timer, File, Find, Process };
@@ -92,10 +103,16 @@ void Unref(Object* o)
     }
 }
 
+bool TrySatisfy(Waiter* w, Clock::time_point now);
+
+// o changed state (g_sync held): hand it to its waiters in arrival order.
 void Notify(Object* o)
 {
+    const auto now = Clock::now();
+    // TrySatisfy never changes a waiters list (the woken thread unregisters itself).
     for (Waiter* w : o->waiters)
-        w->cv.notify_one();
+        if (!w->done && TrySatisfy(w, now))
+            w->cv.notify_one();
 }
 
 Object* NewThreadObject()
@@ -145,6 +162,32 @@ void Take(Object* o, DWORD self)
     }
 }
 
+// Takes the objects w waits for if it can be satisfied now (g_sync held).
+bool TrySatisfy(Waiter* w, Clock::time_point now)
+{
+    if (w->waitAll)
+    {
+        for (DWORD i = 0; i < w->count; i++)
+            if (!Ready(w->objs[i], w->self, now))
+                return false;
+        for (DWORD i = 0; i < w->count; i++)
+            Take(w->objs[i], w->self);
+        w->result = WAIT_OBJECT_0;
+    }
+    else
+    {
+        DWORD i = 0;
+        while (i < w->count && !Ready(w->objs[i], w->self, now))
+            i++;
+        if (i == w->count)
+            return false;
+        Take(w->objs[i], w->self);
+        w->result = WAIT_OBJECT_0 + i;
+    }
+    w->done = true;
+    return true;
+}
+
 DWORD Wait(DWORD count, const HANDLE* handles, bool waitAll, DWORD ms)
 {
     if (!count || count > 64)
@@ -160,37 +203,17 @@ DWORD Wait(DWORD count, const HANDLE* handles, bool waitAll, DWORD ms)
     const auto start = Clock::now();
     const auto deadline = ms == INFINITE ? Clock::time_point::max() : start + std::chrono::milliseconds(ms);
     Waiter w;
+    w.objs = objs;
+    w.count = count;
+    w.waitAll = waitAll;
+    w.self = self;
     std::unique_lock lock(g_sync);
     bool registered = false;
-    DWORD result = WAIT_TIMEOUT;
     for (;;)
     {
         const auto now = Clock::now();
-        if (waitAll)
-        {
-            bool all = true;
-            for (DWORD i = 0; i < count && all; i++)
-                all = Ready(objs[i], self, now);
-            if (all)
-            {
-                for (DWORD i = 0; i < count; i++)
-                    Take(objs[i], self);
-                result = WAIT_OBJECT_0;
-                break;
-            }
-        }
-        else
-        {
-            DWORD i = 0;
-            while (i < count && !Ready(objs[i], self, now))
-                i++;
-            if (i < count)
-            {
-                Take(objs[i], self);
-                result = WAIT_OBJECT_0 + i;
-                break;
-            }
-        }
+        if (w.done || TrySatisfy(&w, now))
+            break;
         if (now >= deadline)
             break;
         if (!registered)
@@ -212,14 +235,14 @@ DWORD Wait(DWORD count, const HANDLE* handles, bool waitAll, DWORD ms)
         for (DWORD i = 0; i < count; i++)
         {
             auto& v = objs[i]->waiters;
-            for (size_t k = 0; k < v.size(); k++)
-                if (v[k] == &w)
+            for (auto it = v.begin(); it != v.end(); ++it)
+                if (*it == &w)
                 {
-                    v[k] = v.back();
-                    v.pop_back();
+                    v.erase(it); // keeps arrival order for the others
                     break;
                 }
         }
+    const DWORD result = w.done ? w.result : WAIT_TIMEOUT;
     return result;
 }
 
@@ -530,7 +553,9 @@ BOOL SetWaitableTimer(HANDLE h, const LARGE_INTEGER* due, LONG, void*, void*, BO
     o->due = Clock::now() + std::chrono::nanoseconds(t < 0 ? -t * 100 : 0);
     o->armed = true;
     o->signaled = false;
-    Notify(o);
+    Notify(o); // due now (0)
+    for (Waiter* w : o->waiters) // the rest re-arm their sleep for the new due time
+        w->cv.notify_one();
     return TRUE;
 }
 

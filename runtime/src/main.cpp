@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <signal.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 #endif
 #include <cstdarg>
@@ -470,6 +471,9 @@ int main(int argc, char** argv)
     std::filesystem::create_directories(data, ec);
     g_log = fopen((std::string(exeDir) + "/scda.log").c_str(), "w");
     InstallCrashHandler();
+    // SCDA_ALLOW_PTRACE=1: let a debugger attach to this process (gdb -p) under Yama ptrace_scope 1.
+    if (getenv("SCDA_ALLOW_PTRACE"))
+        prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);
 #endif
 
     if (!InitMemory())

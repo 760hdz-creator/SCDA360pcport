@@ -1,4 +1,4 @@
-#include <windows.h>
+#include <platform/win32_compat.h>
 #include <runtime.h>
 #include <gpu_wake.h>
 #include <gpu_state.h>
