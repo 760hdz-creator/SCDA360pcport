@@ -24,6 +24,8 @@ void OverlayRequestOpen();
 // opens by itself.
 bool OverlayToggle();
 bool OverlayOpen();
+// The Controls tab is waiting for a key: Esc cancels that instead of closing the menu.
+bool OverlayCapturingKey();
 // While the menu is open, mouse and keyboard messages go to it (true: taken, not for the game).
 #ifdef _WIN32
 bool OverlayWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);

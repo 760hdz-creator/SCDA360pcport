@@ -15,6 +15,7 @@
 #include <gpu/d3d11_renderer.h>
 #include <gpu/frame_queue.h>
 #include <input.h>
+#include <keybinds.h>
 #include <pad.h>
 #include <prompts.h>
 #include <fov.h>
@@ -47,8 +48,8 @@ HWND g_hwnd;
 DisplaySettings g_settings; // as shown in the menu and saved to settings.ini
 ID3D11Device* g_device;      // the ImGui DX11 backend's (a lost device makes a new one)
 bool g_imgui;
-int g_openTab = -1; // SCDA_MENU=<0-4>: the menu starts open on that tab (unattended checks)
-constexpr int kTabs = 5;
+int g_openTab = -1; // SCDA_MENU=<0-5>: the menu starts open on that tab (unattended checks)
+constexpr int kTabs = 6;
 int g_tabStep = 0;  // L1/R1 (LB/RB) pressed in the menu: -1 previous tab, +1 next
 
 // Update notification: shown once, when the check has answered and the player has signed in at the
@@ -398,6 +399,175 @@ void UpdateTab()
         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", steamMessage.c_str());
 }
 
+// ---- Controls tab (GitHub #1): keyboard/mouse bindings, saved to [Keys] at once ------------------
+// A key button (or +) waits for every key and mouse button to be released, then takes the next one
+// pressed (Esc cancels). Right-click a key removes it. A key given to one action leaves the others.
+struct KeyCapture
+{
+    int action = -1; // KeyAction being set, -1 = none
+    size_t slot = 0; // replaces that key; past the end = adds one
+    bool released = false;
+} g_capture;
+std::atomic<bool> g_capturing; // window thread: Esc cancels the capture instead of closing the menu
+
+bool AnyKeyDown()
+{
+    for (int vk = 1; vk < 0xFF; vk++)
+        if (GetAsyncKeyState(vk) & 0x8000)
+            return true;
+    return false;
+}
+
+// The key just pressed: the plain Shift/Ctrl/Alt codes rather than left/right ones; never F1 (the menu key).
+int PressedBindableKey()
+{
+    for (int vk : { VK_SHIFT, VK_CONTROL, VK_MENU })
+        if (GetAsyncKeyState(vk) & 0x8000)
+            return vk;
+    for (int vk = 1; vk < 0xFF; vk++)
+    {
+        if (vk == VK_F1 || vk == VK_ESCAPE || vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_LCONTROL || vk == VK_RCONTROL ||
+            vk == VK_LMENU || vk == VK_RMENU)
+            continue;
+        if ((GetAsyncKeyState(vk) & 0x8000) && !KeyNameFromCode(vk).empty())
+            return vk;
+    }
+    return 0;
+}
+
+void SaveKeys(KeyAction a, const std::vector<int>& keys)
+{
+    const auto path = SettingsPath();
+    RemoveSettings(path, "Keys", { KeyActionPadName(a), KeyActionName(a) });
+    SaveSetting(path, "Keys", KeyActionName(a), KeyListValue(keys));
+}
+
+void Bind(KeyBindings kb, KeyAction a, size_t slot, int vk)
+{
+    for (int o = 0; o < int(KeyAction::Count); o++)
+    {
+        auto& list = kb.keys[o];
+        if (o == int(a) || std::find(list.begin(), list.end(), vk) == list.end())
+            continue;
+        list.erase(std::remove(list.begin(), list.end(), vk), list.end());
+        SaveKeys(KeyAction(o), list);
+    }
+    auto& list = kb.keys[int(a)];
+    if (slot < list.size())
+        list[slot] = vk;
+    else
+        list.push_back(vk);
+    std::vector<int> unique;
+    for (int k : list)
+        if (std::find(unique.begin(), unique.end(), k) == unique.end())
+            unique.push_back(k);
+    SaveKeys(a, unique);
+    LoadKeyBindings();
+    RuntimeLog("[keys] %s=%s\n", KeyActionName(a), KeyListValue(unique).c_str());
+}
+
+void ResetKeys(int only) // -1: every action
+{
+    std::vector<std::string> names;
+    for (int a = 0; a < int(KeyAction::Count); a++)
+        if (only < 0 || only == a)
+            names.push_back(KeyActionPadName(KeyAction(a))), names.push_back(KeyActionName(KeyAction(a)));
+    RemoveSettings(SettingsPath(), "Keys", names);
+    LoadKeyBindings();
+}
+
+void PollKeyCapture()
+{
+    if (g_capture.action < 0)
+    {
+        if (g_capturing && !AnyKeyDown())
+            g_capturing = false; // the key that ended it is up: Esc closes the menu again
+        return;
+    }
+    if (!g_capture.released)
+    {
+        g_capture.released = !AnyKeyDown();
+        return;
+    }
+    if (GetAsyncKeyState(VK_ESCAPE) & 0x8000)
+    {
+        g_capture.action = -1;
+        return;
+    }
+    if (const int vk = PressedBindableKey())
+    {
+        Bind(CurrentKeyBindings(), KeyAction(g_capture.action), g_capture.slot, vk);
+        g_capture.action = -1; // g_capturing drops once the key is up
+    }
+}
+
+void ControlsTab()
+{
+    PollKeyCapture();
+    const KeyBindings kb = CurrentKeyBindings();
+    const float em = ImGui::GetFontSize();
+    if (g_capture.action >= 0)
+        ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.4f, 1.0f), "Press a key or mouse button for \"%s\" (Esc cancels).",
+            KeyActionLabel(KeyAction(g_capture.action)));
+    else
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("Click a key to change it, + to add one, right-click a key to remove it.");
+        ImGui::PopStyleColor();
+    }
+    if (ImGui::Button("Reset all to defaults"))
+        ResetKeys(-1);
+    Hint("Defaults follow the PC version: WASD move, Space jump, F action, C crouch, E equip, R reload, "
+         "Q switch shoulder, Z zoom, Tab/O OPSAT, Shift/M quick OPSAT, Ctrl inventory, X whistle, 2/3/4 goggles, "
+         "left/right mouse fire/knock out, Caps Lock walk. Saved in settings.ini [Keys].");
+    if (ImGui::BeginTable("keys", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+    {
+        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, em * 12.5f);
+        ImGui::TableSetupColumn("Keys", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, em * 3.5f);
+        for (int a = 0; a < int(KeyAction::Count); a++)
+        {
+            ImGui::PushID(a);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(KeyActionLabel(KeyAction(a)));
+            ImGui::TableNextColumn();
+            const auto& keys = kb.keys[a];
+            for (size_t k = 0; k <= keys.size(); k++)
+            {
+                const bool waiting = g_capture.action == a && g_capture.slot == k;
+                std::string label = waiting ? "..." : k < keys.size() ? KeyNameFromCode(keys[k]) : "+";
+                const float width = ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+                label += "##" + std::to_string(k);
+                if (k)
+                {
+                    ImGui::SameLine();
+                    if (ImGui::GetContentRegionAvail().x < width) // wrap a long key list
+                        ImGui::NewLine();
+                }
+                if (ImGui::Button(label.c_str()) && g_capture.action < 0)
+                {
+                    g_capture = { a, k, false };
+                    g_capturing = true;
+                }
+                if (k < keys.size() && g_capture.action < 0 && ImGui::IsItemClicked(ImGuiMouseButton_Right))
+                {
+                    std::vector<int> rest = keys;
+                    rest.erase(rest.begin() + k);
+                    SaveKeys(KeyAction(a), rest);
+                    LoadKeyBindings();
+                }
+            }
+            ImGui::TableNextColumn();
+            if (ImGui::SmallButton("Reset"))
+                ResetKeys(a);
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+}
+
 // Achievement icons (XDBF PNGs) as ImGui textures, per device (a new device drops them).
 std::map<uint32_t, ID3D11ShaderResourceView*> g_icons;
 
@@ -550,10 +720,12 @@ void Menu()
         const DisplaySettings before = g_settings;
         // Previous/next tab: L1/R1 (LB/RB) on a pad, Q/E on the keyboard.
         static int current = 0;
-        if (ImGui::IsKeyPressed(ImGuiKey_Q, false))
+        if (g_capture.action < 0 && ImGui::IsKeyPressed(ImGuiKey_Q, false))
             g_tabStep = -1;
-        if (ImGui::IsKeyPressed(ImGuiKey_E, false))
+        if (g_capture.action < 0 && ImGui::IsKeyPressed(ImGuiKey_E, false))
             g_tabStep = 1;
+        if (g_capture.action >= 0) // the key being bound must not also act in the menu
+            g_tabStep = 0;
         if (g_tabStep && g_openTab < 0)
             g_openTab = (current + g_tabStep + kTabs) % kTabs;
         g_tabStep = 0;
@@ -565,9 +737,10 @@ void Menu()
         {
             auto tab = [](int i) { return g_openTab == i ? ImGuiTabItemFlags_SetSelected : 0; };
             static void (*const bodies[kTabs])() = {
-                [] { DisplayTab(g_settings); }, [] { GraphicsTab(g_settings); }, [] { GameTab(g_settings); }, UpdateTab, AchievementsTab
+                [] { DisplayTab(g_settings); }, [] { GraphicsTab(g_settings); }, [] { GameTab(g_settings); }, UpdateTab, AchievementsTab,
+                ControlsTab
             };
-            static const char* const names[kTabs] = { "Display", "Graphics", "Game", "Update", "Achievements" };
+            static const char* const names[kTabs] = { "Display", "Graphics", "Game", "Update", "Achievements", "Controls" };
             for (int i = 0; i < kTabs; i++)
                 if (ImGui::BeginTabItem(names[i], nullptr, tab(i)))
                 {
@@ -774,6 +947,10 @@ void Draw()
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags = open ? io.ConfigFlags & ~ImGuiConfigFlags_NoMouse : io.ConfigFlags | ImGuiConfigFlags_NoMouse;
     io.ConfigFlags = open && g_padArmed ? io.ConfigFlags | ImGuiConfigFlags_NavEnableGamepad : io.ConfigFlags & ~ImGuiConfigFlags_NavEnableGamepad;
+    if (!open)
+        g_capture.action = -1;
+    // While a key is being bound, Enter/Space/arrows must not also press menu buttons.
+    io.ConfigFlags = g_capture.action >= 0 ? io.ConfigFlags & ~ImGuiConfigFlags_NavEnableKeyboard : io.ConfigFlags | ImGuiConfigFlags_NavEnableKeyboard;
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
     FeedImGuiGamepad(io);
@@ -844,6 +1021,8 @@ bool OverlayToggle()
 }
 
 bool OverlayOpen() { return g_open; }
+
+bool OverlayCapturingKey() { return g_capturing; }
 
 void OverlayRequestOpen()
 {

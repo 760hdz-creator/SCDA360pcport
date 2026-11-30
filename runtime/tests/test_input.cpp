@@ -1,4 +1,5 @@
 #include "check.h"
+#include <algorithm>
 #include <cmath>
 #include "guest_memory.h"
 #include <cstring>
@@ -380,15 +381,80 @@ TEST(key_bindings_rebind_and_walk)
     CHECK(b.keys[int(KeyAction::A)] == std::vector<int>{ 'G' });
     CHECK(b.keys[int(KeyAction::B)].empty());
     CHECK(b.keys[int(KeyAction::MoveForward)] == (std::vector<int>{ VK_UP, VK_NUMPAD8 }));
-    CHECK(b.keys[int(KeyAction::X)] == std::vector<int>{ 'E' }); // unknown name keeps the default
+    CHECK(b.keys[int(KeyAction::X)] == DefaultKeyBindings().keys[int(KeyAction::X)]); // unknown name keeps the default
     CHECK_EQ(KeyCodeFromName("f1"), 0);                          // the menu key
     SetKeyBindings(b);
     static int held[3];
-    held[0] = 'G'; held[1] = VK_NUMPAD8; held[2] = VK_SHIFT;
+    held[0] = 'G'; held[1] = VK_NUMPAD8; held[2] = VK_CAPITAL; // Walk: Caps Lock (Shift is Quick OPSAT)
     auto down = [](int vk) { for (int k : held) if (k && k == vk) return true; return false; };
     XINPUT_GAMEPAD g = KeyboardGamepad(down);
     SetKeyBindings(DefaultKeyBindings());
     CHECK_EQ(g.wButtons, uint16_t(XINPUT_GAMEPAD_A));
     // WalkSpeed 0.25 would sit inside the title's 0.3 stick dead zone (Sam stops): floored at kMinKeyboardMove.
     CHECK_EQ(g.sThumbLY, int16_t(32767.0f * kMinKeyboardMove));
+}
+
+// GitHub #1: PC-version defaults with the issue's changes, each on the pad input that does it on the 360.
+TEST(key_bindings_pc_defaults)
+{
+    const KeyBindings b = DefaultKeyBindings();
+    auto on = [&](KeyAction a, int vk) { auto& l = b.keys[int(a)]; return std::find(l.begin(), l.end(), vk) != l.end(); };
+    CHECK(on(KeyAction::Y, VK_SPACE));      // Jump
+    CHECK(on(KeyAction::A, 'F'));           // Action
+    CHECK(on(KeyAction::A, 'R'));           // Reload (weapon out)
+    CHECK(on(KeyAction::A, VK_RETURN));
+    CHECK(on(KeyAction::Back, VK_TAB));     // OPSAT
+    CHECK(on(KeyAction::Back, 'O'));
+    CHECK(on(KeyAction::RS, 'Z'));          // Zoom
+    CHECK(on(KeyAction::LB, VK_SHIFT));     // Quick OPSAT
+    CHECK(on(KeyAction::LB, 'M'));
+    CHECK(on(KeyAction::B, 'C'));           // Posture
+    CHECK(on(KeyAction::LS, 'Q'));          // Switch shoulder
+    CHECK(on(KeyAction::X, 'E'));           // Equip
+    CHECK(on(KeyAction::Down, 'X'));        // Whistle
+    CHECK(on(KeyAction::RB, VK_CONTROL));   // Inventory
+    CHECK(on(KeyAction::Left, '2') && on(KeyAction::Right, '3') && on(KeyAction::Up, '4'));
+    CHECK(on(KeyAction::RT, VK_LBUTTON) && on(KeyAction::LT, VK_RBUTTON));
+    // No key does two things.
+    for (int a = 0; a < int(KeyAction::Count); a++)
+        for (int o = a + 1; o < int(KeyAction::Count); o++)
+            for (int vk : b.keys[a])
+                CHECK(!on(KeyAction(o), vk));
+}
+
+// A key the file binds leaves the defaults (an old A=Enter,Space must not jump too); game names parse.
+TEST(key_bindings_file_takes_keys)
+{
+    KeyBindings b = ParseKeyBindings({ { "a", "enter,space,g" }, { "jump", "h" } }, 0.5f);
+    CHECK(b.keys[int(KeyAction::A)] == (std::vector<int>{ VK_RETURN, VK_SPACE, 'G' }));
+    CHECK(b.keys[int(KeyAction::Y)] == std::vector<int>{ 'H' });
+    CHECK(b.keys[int(KeyAction::Back)] == (std::vector<int>{ VK_TAB, 'O' }));
+    // The old defaults, as the README sample wrote them, are not overrides.
+    b = ParseKeyBindings({ { "a", "Enter, Space" }, { "walk", "shift" } }, 0.5f);
+    CHECK(b.keys[int(KeyAction::Y)] == std::vector<int>{ VK_SPACE });
+    CHECK(b.keys[int(KeyAction::A)] == DefaultKeyBindings().keys[int(KeyAction::A)]);
+    CHECK(b.keys[int(KeyAction::Walk)] == std::vector<int>{ VK_CAPITAL });
+    b = ParseKeyBindings({ { "walk", "lshift,shift" } }, 0.5f);
+    CHECK(b.keys[int(KeyAction::LB)] == std::vector<int>{ 'M' }); // Shift moved to Walk
+    CHECK(b.keys[int(KeyAction::Walk)] == (std::vector<int>{ VK_LSHIFT, VK_SHIFT }));
+    CHECK(KeyListValue({}) == "None");
+    CHECK(KeyListValue({ VK_TAB, 'O', VK_LBUTTON }) == "Tab,O,Mouse1");
+}
+
+// Every key the menu can bind is written under a name that reads back as the same key.
+TEST(key_names_round_trip)
+{
+    int named = 0;
+    for (int vk = 1; vk < 0xFF; vk++)
+    {
+        std::string n = KeyNameFromCode(vk);
+        if (n.empty())
+            continue;
+        named++;
+        for (auto& c : n)
+            c = char(tolower((unsigned char)c));
+        CHECK_EQ(KeyCodeFromName(n), vk);
+    }
+    CHECK(named > 100);
+    CHECK(KeyNameFromCode(VK_F1).empty()); // the menu key
 }

@@ -337,6 +337,61 @@ bool SaveSetting(const std::filesystem::path& ini, const std::string& section, c
 #endif
 }
 
+bool RemoveSettings(const std::filesystem::path& ini, const std::string& section, const std::vector<std::string>& keys)
+{
+    std::vector<std::string> lines;
+    {
+        std::ifstream in(ini);
+        if (!in)
+            return true; // nothing to remove
+        std::string line;
+        while (std::getline(in, line))
+        {
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            lines.push_back(line);
+        }
+    }
+    const std::string wantSection = Lower(section);
+    std::string current;
+    std::vector<std::string> kept;
+    bool removed = false;
+    for (const std::string& line : lines)
+    {
+        if (line.size() > 2 && line.front() == '[')
+            current = Lower(line.substr(1, line.find(']') - 1));
+        else if (current == wantSection)
+        {
+            const size_t eq = line.find('=');
+            const std::string key = eq == std::string::npos ? std::string() : Lower(line.substr(0, eq));
+            if (!key.empty() && std::any_of(keys.begin(), keys.end(), [&](const std::string& k) { return Lower(k) == key; }))
+            {
+                removed = true;
+                continue;
+            }
+        }
+        kept.push_back(line);
+    }
+    if (!removed)
+        return true;
+    std::filesystem::path tmp = ini;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        for (const std::string& line : kept)
+            out << line << "\r\n";
+        if (!out)
+            return false;
+    }
+#ifdef _WIN32
+    return MoveFileExW(tmp.c_str(), ini.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+    std::error_code ec;
+    std::filesystem::rename(tmp, ini, ec);
+    return !ec;
+#endif
+}
+
 std::filesystem::path SettingsPath()
 {
     // SCDA_SETTINGS=<file>: another settings.ini (unattended test runs never touch the user's).

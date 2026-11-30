@@ -67,7 +67,7 @@ void ManipulatorTriggers(int level, uint8_t& lt, uint8_t& rt)
 
 XINPUT_GAMEPAD KeyboardGamepad(bool (*down)(int vk))
 {
-    const KeyBindings& kb = CurrentKeyBindings();
+    const KeyBindings kb = CurrentKeyBindings();
     auto held = [&](KeyAction a)
     {
         for (int vk : kb.keys[int(a)])
@@ -301,7 +301,7 @@ SCDA_IMPORT(XamInputGetState)
     {
         const auto path = SettingsPath();
         InputSettings s = LoadInputSettings(path);
-        SetKeyBindings(ParseKeyBindings(LoadSettingsSection(path, "keys"), s.walkSpeed));
+        LoadKeyBindings();
         return s;
     }();
     XINPUT_GAMEPAD g{};

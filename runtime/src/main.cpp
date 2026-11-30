@@ -35,6 +35,7 @@
 #include <launch.h>
 #include <runtime.h>
 #include <thread_context.h>
+#include <keybinds.h>
 #include <title.h>
 #include <watchdog.h>
 
@@ -497,6 +498,7 @@ int main(int argc, char** argv)
     }
     RuntimeLog("[loader] %s: sha256 %s\n", imagePath, sha.c_str());
 
+    LoadKeyBindings(); // before any keyboard prompt icon is drawn
     CommandProcessorStart();
     if (!getenv("SCDA_HEADLESS"))
         HostWindowStart(LoadDisplaySettings(SettingsPath()));

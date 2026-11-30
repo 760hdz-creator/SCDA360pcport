@@ -16,6 +16,7 @@
 #include <wrl/client.h>
 #include <gpu/d3d11_renderer.h>
 #include <gpu/draw_state.h>
+#include <keybinds.h>
 #include <prompts.h>
 #include <gpu/gamma_ramp.h>
 #include <gpu/shader_compiler.h>
@@ -1853,6 +1854,8 @@ void D3D11Renderer::BindRegisterState(const RegisterFile& regs, uint32_t texSlot
             const PromptStyle promptStyle = cached.icon >= 0 && hash == cached.iconFor ? CurrentPromptStyle() : PromptStyle::Xbox;
             if (promptStyle != PromptStyle::Xbox)
                 hash ^= (uint64_t(promptStyle) + 1) * 0x9E3779B97F4A7C15ull;
+            if (promptStyle == PromptStyle::Keyboard) // keyboard icons show the bound keys: redraw after a rebind
+                hash ^= (uint64_t(KeyBindingsVersion()) + 1) * 0xC2B2AE3D27D4EB4Full;
             if (hash && cached.srv && cached.hash == hash && !noCache)
                 srv = cached.srv;
             else if (hash)

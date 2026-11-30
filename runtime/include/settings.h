@@ -81,6 +81,8 @@ const char* GameLanguageName(uint32_t id); // "English" .. ; nullptr if not one 
 // Writes key=value into [section], replacing the key's line (any case) or adding it (and the
 // section). Other lines are kept as they are. Written to a temporary file, then renamed over.
 bool SaveSetting(const std::filesystem::path& ini, const std::string& section, const std::string& key, const std::string& value);
+// Deletes every key=value line of [section] whose key is in keys (any case). True when nothing failed.
+bool RemoveSettings(const std::filesystem::path& ini, const std::string& section, const std::vector<std::string>& keys);
 std::filesystem::path SettingsPath();
 // Every key=value line of [section] (both lowercased), in file order (e.g. [Keys], keybinds.h).
 std::vector<std::pair<std::string, std::string>> LoadSettingsSection(const std::filesystem::path& ini, const std::string& section);

@@ -73,6 +73,13 @@ How, in plain terms:
 
 **November 2026**
 
+- **PC-style keyboard and mouse controls, rebindable in game (GitHub #1).** The default keys now follow the PC
+  version's layout with the changes suggested in the issue: Space jump, F action, C crouch, E equip, R reload,
+  Q switch shoulder, Z zoom, Tab or O OPSAT, Shift or M quick OPSAT, Ctrl inventory, X whistle, 2/3/4 night,
+  thermal and wave vision, left mouse fire, right mouse knock out. Walk (slow movement) moved to Caps Lock.
+  The new **F1 > Controls** tab changes any key: click it and press the new one. The on-screen key icons show
+  your keys.
+
 - **Achievements (#6).** Unlocks pop up with their name and picture and are saved on your PC. F1 > Achievements
   lists the 21 single-player ones.
 - **Much lighter on your CPU (#4).** Three of the game's background loops kept a processor core busy at all
@@ -218,7 +225,7 @@ Roughly in this order:
 3. Start `scda.exe` from that folder.
 
 **Extra Settings menu.** Open it from the game's own **OPTIONS > EXTRA SETTINGS** (it replaces TV calibration;
-brightness and contrast stay on the OPTIONS page), or any time with **F1** or **L3+R3**. It has three tabs:
+brightness and contrast stay on the OPTIONS page), or any time with **F1** or **L3+R3**. Its tabs:
 
 - **Display:** window mode, monitor, brightness, gamma, performance overlay, VSync, resolution scale, texture
   sharpness (anisotropic filtering), field of view, language and clean goggles.
@@ -227,6 +234,8 @@ brightness and contrast stay on the OPTIONS page), or any time with **F1** or **
 - **Update:** your version and the newest released version, a button that installs the update and restarts the
   game, and an option to do that automatically at startup. After you sign in at the main menu, a small message in
   the top right tells you if there's an update.
+- **Controls:** every keyboard and mouse binding. Click a key and press the new one, **+** adds another key,
+  right-click removes one, **Reset** puts the default back.
 
 Changes apply right away and are saved. Close the menu with Esc, F1, Start or L3+R3.
 
@@ -258,8 +267,8 @@ WalkSpeed=0.5
 WheelMoveSpeed=1
 ButtonPrompts=Auto
 [Keys]
-A=Enter,Space
-Walk=Shift
+Jump=Space
+Walk=CapsLock
 [Update]
 CheckOnStart=1
 AutoInstall=0
@@ -276,10 +285,20 @@ AutoInstall=0
 - `Monitor`: 0 = main display, 1, 2, ... = the others. Applies at the next start.
 - `Gamepad=0` ignores controllers. `GamepadSensitivity` (0.25-3) scales the controller's camera stick.
 - `ButtonPrompts`: `Auto`, `Xbox`, `PlayStation` or `Keyboard` button icons.
-- `[Keys]`: `Action=Key` or `Action=Key1,Key2` (`None` unbinds). Actions: `A B X Y Start Back Up Down Left Right
-  LB RB LS RS LT RT MoveForward MoveBack MoveLeft MoveRight LookUp LookDown LookLeft LookRight Walk`. Keys: letters,
-  digits, `F2`-`F12`, `Space Enter Escape Tab Backspace Shift Ctrl Alt CapsLock Up Down Left Right Insert Delete
-  Home End PageUp PageDown Numpad0`-`Numpad9 Mouse1`-`Mouse5`. On-screen key icons still show the default keys.
+- `[Keys]` (F1 > Controls writes it for you): `Action=Key` or `Action=Key1,Key2` (`None` unbinds). Actions, with
+  the controller button each one presses: `Action` (A), `Posture` (B), `Equip` (X), `Jump` (Y), `Pause` (Start),
+  `OPSAT` (Back), `WaveVision` `Whistle` `NightVision` `ThermalVision` (d-pad up, down, left, right),
+  `QuickOPSAT` (LB), `Inventory` (RB), `Shoulder` (L3), `Zoom` (R3), `AltFire` (LT), `Fire` (RT),
+  `MoveForward MoveBack MoveLeft MoveRight LookUp LookDown LookLeft LookRight Walk`. The button names
+  (`A`, `LB`, ...) work too. Keys: letters, digits, `F2`-`F24`, `Space Enter Escape Tab Backspace Shift Ctrl Alt
+  CapsLock Up Down Left Right Insert Delete Home End PageUp PageDown Numpad0`-`Numpad9 NumpadDecimal NumpadPlus
+  NumpadMinus NumpadStar NumpadSlash Semicolon Equals Comma Minus Period Slash Backquote LBracket Backslash
+  RBracket Quote Mouse1`-`Mouse5`. A key you bind to one action is taken off the others.
+- Default keys: WASD move, mouse look, Space jump, F (or Enter, R) action and reload, C crouch, E or middle mouse
+  equip, Q back to wall / switch shoulder, Z or 1 zoom, Tab or O OPSAT, Shift or M quick OPSAT, Ctrl switch weapon
+  (hold: inventory), X or Delete whistle, 2 night vision, 3 thermal, 4 wave vision, left mouse fire, right mouse
+  knock out, Esc pause, Caps Lock walk. Arrow keys are the d-pad (menus). The PC version's F5/F8 quick save and
+  load have no console equivalent.
 - `WalkSpeed` (0.1-1): how far the movement keys push the stick while `Walk` is held.
 - `WheelMoveSpeed=1`: in game, the mouse wheel sets how fast the movement keys move Sam (4 steps, wheel up =
   faster), like the PC version. `0` = the wheel is d-pad up/down instead. In menus the wheel always scrolls.

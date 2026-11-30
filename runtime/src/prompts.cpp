@@ -13,6 +13,7 @@ using std::max;
 using std::min;
 }
 #include <gdiplus.h>
+#include <keybinds.h>
 #include <prompts.h>
 #include <settings.h>
 
@@ -393,50 +394,119 @@ void DrawPs(Canvas& c, const Shape& s, bool ps4)
     }
 }
 
+// The cap text for a key ("SPACE", "F", ";"); mouse buttons are drawn as a mouse instead.
+std::wstring KeyCapText(int vk)
+{
+    switch (vk)
+    {
+    case VK_SPACE: return L"SPACE"; case VK_RETURN: return L"ENTER"; case VK_ESCAPE: return L"ESC"; case VK_TAB: return L"TAB";
+    case VK_BACK: return L"BKSP"; case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT: return L"SHIFT";
+    case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL: return L"CTRL"; case VK_MENU: case VK_LMENU: case VK_RMENU: return L"ALT";
+    case VK_CAPITAL: return L"CAPS"; case VK_INSERT: return L"INS"; case VK_DELETE: return L"DEL"; case VK_HOME: return L"HOME";
+    case VK_END: return L"END"; case VK_PRIOR: return L"PGUP"; case VK_NEXT: return L"PGDN"; case VK_DECIMAL: return L"NUM .";
+    case VK_ADD: return L"NUM +"; case VK_SUBTRACT: return L"NUM -"; case VK_MULTIPLY: return L"NUM *"; case VK_DIVIDE: return L"NUM /";
+    case VK_OEM_1: return L";"; case VK_OEM_PLUS: return L"="; case VK_OEM_COMMA: return L","; case VK_OEM_MINUS: return L"-";
+    case VK_OEM_PERIOD: return L"."; case VK_OEM_2: return L"/"; case VK_OEM_3: return L"`"; case VK_OEM_4: return L"[";
+    case VK_OEM_5: return L"\\"; case VK_OEM_6: return L"]"; case VK_OEM_7: return L"'"; case VK_XBUTTON1: return L"M4"; case VK_XBUTTON2: return L"M5";
+    default: break;
+    }
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD0 + 9)
+        return L"NUM " + std::to_wstring(vk - VK_NUMPAD0);
+    if (vk >= VK_F1 && vk <= VK_F1 + 23)
+        return L"F" + std::to_wstring(vk - VK_F1 + 1);
+    if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9'))
+        return std::wstring(1, wchar_t(vk));
+    return L"?";
+}
+
+bool IsArrow(int vk) { return vk == VK_UP || vk == VK_DOWN || vk == VK_LEFT || vk == VK_RIGHT; }
+int MouseBit(int vk) { return vk == VK_LBUTTON ? 1 : vk == VK_RBUTTON ? 2 : vk == VK_MBUTTON ? 4 : 0; }
+
+// The key shown for an action: its first key, skipping arrows when told (the d-pad's arrows are for
+// menus; the goggles prompt shows the number key). 0 when nothing is bound.
+int ShownKey(const KeyBindings& kb, KeyAction a, bool skipArrows = false)
+{
+    for (int vk : kb.keys[int(a)])
+        if (!skipArrows || !IsArrow(vk))
+            return vk;
+    return 0;
+}
+
+// One key in a box: a mouse for mouse buttons, a square cap for 1-2 characters, else a wide cap.
+void KeyIcon(Canvas& c, int vk, REAL x = 0, REAL w = 64)
+{
+    if (const int bit = MouseBit(vk); bit && w >= 64)
+        return Mouse(c, bit, 0);
+    const std::wstring t = vk ? KeyCapText(vk) : L"-";
+    if (w < 64)
+        Cap(c, x, 17, w - 2, 30, t.c_str());
+    else if (t.size() <= 2)
+        Cap(c, 10, 10, 44, 44, t.c_str());
+    else
+        Cap(c, 1, 17, 62, 30, t.c_str());
+}
+
 void DrawKeyboard(Canvas& c, const Shape& s)
 {
-    auto letters = [&](int dirs, const wchar_t* u, const wchar_t* d, const wchar_t* l, const wchar_t* r, const wchar_t* all)
+    const KeyBindings kb = CurrentKeyBindings();
+    auto key = [&](KeyAction a) { return ShownKey(kb, a); };
+    // Movement pairs/singles: the bound keys' caps (WASD by default).
+    auto letters = [&](int dirs, KeyAction u, KeyAction d, KeyAction l, KeyAction r, const wchar_t* all)
     {
         const int n = !!(dirs & Up) + !!(dirs & Down) + !!(dirs & Left) + !!(dirs & Right);
         if (n == 0)
             Cap(c, 2, 16, 60, 32, all);
         else if (n == 1)
-            Cap(c, 10, 10, 44, 44, dirs == Up ? u : dirs == Down ? d : dirs == Left ? l : r);
+            KeyIcon(c, key(dirs == Up ? u : dirs == Down ? d : dirs == Left ? l : r));
         else
         {
-            const wchar_t* a = dirs & Up ? u : l;
-            const wchar_t* b = dirs & Down ? d : r;
-            Pair([&](REAL x, REAL w) { Cap(c, x, 17, w - 2, 30, x < 10 ? a : b); });
+            const int a = key(dirs & Up ? u : l), b = key(dirs & Down ? d : r);
+            Pair([&](REAL x, REAL w) { KeyIcon(c, x < 10 ? a : b, x, w); });
         }
     };
+    static const KeyAction kFace[] = { KeyAction::A, KeyAction::B, KeyAction::X, KeyAction::Y };
     switch (s.kind)
     {
-    case Shape::Face:
-        if (s.which == 'a') Cap(c, 1, 17, 62, 30, L"SPACE");
-        else if (s.which == 'b') Cap(c, 4, 17, 56, 30, L"CTRL");
-        else Cap(c, 10, 10, 44, 44, s.which == 'x' ? L"E" : L"Q");
+    case Shape::Face: KeyIcon(c, key(kFace[strchr("abxy", s.which) - "abxy"])); break;
+    case Shape::Back: KeyIcon(c, key(KeyAction::Back)); break;
+    case Shape::Start: KeyIcon(c, key(KeyAction::Start)); break;
+    case Shape::Bumper: KeyIcon(c, key(s.which == 'l' ? KeyAction::LB : KeyAction::RB)); break;
+    case Shape::Bumpers: Pair([&](REAL x, REAL w) { KeyIcon(c, key(x < 10 ? KeyAction::LB : KeyAction::RB), x, w); }); break;
+    case Shape::Trigger: KeyIcon(c, key(s.which == 'l' ? KeyAction::LT : KeyAction::RT)); break;
+    case Shape::Triggers:
+    {
+        const int l = key(KeyAction::LT), r = key(KeyAction::RT);
+        if (MouseBit(l) && MouseBit(r))
+            Mouse(c, MouseBit(l) | MouseBit(r), 0);
+        else
+            Pair([&](REAL x, REAL w) { KeyIcon(c, x < 10 ? l : r, x, w); });
         break;
-    case Shape::Back: Cap(c, 6, 17, 52, 30, L"TAB"); break;
-    case Shape::Start: Cap(c, 6, 17, 52, 30, L"ESC"); break;
-    case Shape::Bumper: Cap(c, 10, 10, 44, 44, s.which == 'l' ? L"1" : L"3"); break;
-    case Shape::Bumpers: Pair([&](REAL x, REAL w) { Cap(c, x, 17, w - 2, 30, x < 10 ? L"1" : L"3"); }); break;
-    case Shape::Trigger: Mouse(c, s.which == 'l' ? 2 : 1, 0); break;
-    case Shape::Triggers: Mouse(c, 3, 0); break;
+    }
     case Shape::Stick:
         if (s.which == 'l')
         {
             if (s.press)
-                Cap(c, 10, 10, 44, 44, L"F");
+                KeyIcon(c, key(KeyAction::LS));
             else
-                letters(s.dirs, L"W", L"S", L"A", L"D", L"WASD");
+            {
+                std::wstring all;
+                for (KeyAction a : { KeyAction::MoveForward, KeyAction::MoveLeft, KeyAction::MoveBack, KeyAction::MoveRight })
+                    all += key(a) ? KeyCapText(key(a)) : L"-";
+                letters(s.dirs, KeyAction::MoveForward, KeyAction::MoveBack, KeyAction::MoveLeft, KeyAction::MoveRight, all.c_str());
+            }
         }
+        else if (s.press)
+            KeyIcon(c, key(KeyAction::RS));
         else
-            Mouse(c, s.press ? 4 : 0, s.press ? 0 : (s.dirs ? s.dirs : Up | Down | Left | Right));
+            Mouse(c, 0, s.dirs ? s.dirs : Up | Down | Left | Right);
         break;
     case Shape::Dpad:
     {
         const int n = !!(s.dirs & Up) + !!(s.dirs & Down) + !!(s.dirs & Left) + !!(s.dirs & Right);
-        if (n <= 1)
+        const KeyAction one = s.dirs == Up ? KeyAction::Up : s.dirs == Down ? KeyAction::Down : s.dirs == Left ? KeyAction::Left : KeyAction::Right;
+        if (n == 1 && ShownKey(kb, one, true))
+            KeyIcon(c, ShownKey(kb, one, true)); // goggles / whistle: the number or letter key
+        else if (n <= 1)
             ArrowCap(c, 10, 10, 44, 44, s.dirs);
         else
         {
@@ -452,7 +522,9 @@ void DrawKeyboard(Canvas& c, const Shape& s)
         c.G().FillEllipse(&fill, 3 * u, 3 * u, 58 * u, 58 * u);
         Pen ring(Rgb(0x6CD39A), 4 * u);
         c.G().DrawEllipse(&ring, 4 * u, 4 * u, 56 * u, 56 * u);
-        c.Text(s.which == 'a' ? L"SPACE" : L"CTRL", 32 * u, 32 * u, 46 * u, 24 * u, Rgb(0x8DE0B0));
+        const int vk = key(s.which == 'a' ? KeyAction::A : KeyAction::B);
+        const std::wstring t = !vk ? L"-" : vk == VK_LBUTTON ? L"LMB" : vk == VK_RBUTTON ? L"RMB" : vk == VK_MBUTTON ? L"MMB" : KeyCapText(vk);
+        c.Text(t.c_str(), 32 * u, 32 * u, 46 * u, 24 * u, Rgb(0x8DE0B0));
         break;
     }
     }
