@@ -464,10 +464,11 @@ void DrawKeyboard(Canvas& c, const Shape& s)
             Pair([&](REAL x, REAL w) { KeyIcon(c, x < 10 ? a : b, x, w); });
         }
     };
-    static const KeyAction kFace[] = { KeyAction::A, KeyAction::B, KeyAction::X, KeyAction::Y };
     switch (s.kind)
     {
-    case Shape::Face: KeyIcon(c, key(kFace[strchr("abxy", s.which) - "abxy"])); break;
+    case Shape::Face:
+        KeyIcon(c, key(s.which == 'a' ? KeyAction::A : s.which == 'b' ? KeyAction::B : s.which == 'x' ? KeyAction::X : KeyAction::Y));
+        break;
     case Shape::Back: KeyIcon(c, key(KeyAction::Back)); break;
     case Shape::Start: KeyIcon(c, key(KeyAction::Start)); break;
     case Shape::Bumper: KeyIcon(c, key(s.which == 'l' ? KeyAction::LB : KeyAction::RB)); break;

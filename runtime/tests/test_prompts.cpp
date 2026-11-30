@@ -3,7 +3,9 @@
 #include <cstring>
 #include <string>
 #include <gpu/draw_state.h>
+#include <keybinds.h>
 #include <prompts.h>
+#include <platform/win32_compat.h>
 #include <settings.h>
 
 static uint64_t Fnv(const uint8_t* p, size_t n)
@@ -105,6 +107,32 @@ TEST(prompt_icons_redraw)
         }
     }
     CHECK(std::string(PromptIconName(0)) == "button_a");
+}
+
+// Keyboard icons follow the bindings: unbound (-), keys on the triggers (pair), a mouse side button on a
+// face button, a long name in a half-width bumper cap.
+TEST(prompt_keyboard_icons_follow_bindings)
+{
+    KeyBindings b = DefaultKeyBindings();
+    b.keys[int(KeyAction::A)].clear();
+    b.keys[int(KeyAction::LT)] = { 'G' };
+    b.keys[int(KeyAction::RT)] = { 'H' };
+    b.keys[int(KeyAction::B)] = { VK_XBUTTON1 };
+    b.keys[int(KeyAction::LB)] = { VK_DECIMAL };
+    b.keys[int(KeyAction::Left)] = { VK_LEFT };
+    SetKeyBindings(b);
+    for (int i = 0; std::string(PromptIconName(i)) != "?"; i++)
+    {
+        const std::string name = PromptIconName(i);
+        const uint32_t size = name.rfind("btn_opsat_", 0) == 0 ? 32 : 64;
+        std::vector<uint32_t> texels(size * size, 0);
+        CHECK(PromptRedraw(i, PromptStyle::Keyboard, texels, size, size));
+        uint32_t opaque = 0;
+        for (uint32_t p : texels)
+            opaque += (p >> 24) > 200;
+        CHECK(opaque > size * size / 10);
+    }
+    SetKeyBindings(DefaultKeyBindings());
 }
 
 // Loading-screen Continue.bmp: the baked green A disc is replaced, the rest of the strip kept.

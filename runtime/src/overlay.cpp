@@ -409,6 +409,7 @@ struct KeyCapture
     bool released = false;
 } g_capture;
 std::atomic<bool> g_capturing; // window thread: Esc cancels the capture instead of closing the menu
+std::string g_keyNotice;        // "Mouse1 removed from Fire / Knife kill": a key taken from another action
 
 bool AnyKeyDown()
 {
@@ -444,6 +445,7 @@ void SaveKeys(KeyAction a, const std::vector<int>& keys)
 
 void Bind(KeyBindings kb, KeyAction a, size_t slot, int vk)
 {
+    g_keyNotice.clear();
     for (int o = 0; o < int(KeyAction::Count); o++)
     {
         auto& list = kb.keys[o];
@@ -451,6 +453,7 @@ void Bind(KeyBindings kb, KeyAction a, size_t slot, int vk)
             continue;
         list.erase(std::remove(list.begin(), list.end(), vk), list.end());
         SaveKeys(KeyAction(o), list);
+        g_keyNotice += (g_keyNotice.empty() ? "" : ", ") + KeyNameFromCode(vk) + " removed from " + KeyActionLabel(KeyAction(o));
     }
     auto& list = kb.keys[int(a)];
     if (slot < list.size())
@@ -468,6 +471,23 @@ void Bind(KeyBindings kb, KeyAction a, size_t slot, int vk)
 
 void ResetKeys(int only) // -1: every action
 {
+    // One action: its default keys come back off the actions that took them (else the file keeps them).
+    if (only >= 0)
+    {
+        const std::vector<int> defaults = DefaultKeyBindings().keys[only];
+        const KeyBindings kb = CurrentKeyBindings();
+        for (int o = 0; o < int(KeyAction::Count); o++)
+        {
+            if (o == only)
+                continue;
+            std::vector<int> list = kb.keys[o];
+            const size_t before = list.size();
+            list.erase(std::remove_if(list.begin(), list.end(), [&](int vk)
+                { return std::find(defaults.begin(), defaults.end(), vk) != defaults.end(); }), list.end());
+            if (list.size() != before)
+                SaveKeys(KeyAction(o), list);
+        }
+    }
     std::vector<std::string> names;
     for (int a = 0; a < int(KeyAction::Count); a++)
         if (only < 0 || only == a)
@@ -515,8 +535,10 @@ void ControlsTab()
         ImGui::TextWrapped("Click a key to change it, + to add one, right-click a key to remove it.");
         ImGui::PopStyleColor();
     }
+    if (!g_keyNotice.empty())
+        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1.0f), "%s", g_keyNotice.c_str());
     if (ImGui::Button("Reset all to defaults"))
-        ResetKeys(-1);
+        ResetKeys(-1), g_keyNotice.clear();
     Hint("Defaults follow the PC version: WASD move, Space jump, F action, C crouch, E equip, R reload, "
          "Q switch shoulder, Z zoom, Tab/O OPSAT, Shift/M quick OPSAT, Ctrl inventory, X whistle, 2/3/4 goggles, "
          "left/right mouse fire/knock out, Caps Lock walk. Saved in settings.ini [Keys].");
@@ -948,7 +970,7 @@ void Draw()
     io.ConfigFlags = open ? io.ConfigFlags & ~ImGuiConfigFlags_NoMouse : io.ConfigFlags | ImGuiConfigFlags_NoMouse;
     io.ConfigFlags = open && g_padArmed ? io.ConfigFlags | ImGuiConfigFlags_NavEnableGamepad : io.ConfigFlags & ~ImGuiConfigFlags_NavEnableGamepad;
     if (!open)
-        g_capture.action = -1;
+        g_capture.action = -1, g_capturing = false;
     // While a key is being bound, Enter/Space/arrows must not also press menu buttons.
     io.ConfigFlags = g_capture.action >= 0 ? io.ConfigFlags & ~ImGuiConfigFlags_NavEnableKeyboard : io.ConfigFlags | ImGuiConfigFlags_NavEnableKeyboard;
     ImGui_ImplDX11_NewFrame();
