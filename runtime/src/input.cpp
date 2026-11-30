@@ -87,6 +87,8 @@ XINPUT_GAMEPAD KeyboardGamepad(bool (*down)(int vk))
     for (auto& b : kButtons)
         if (held(b.action))
             g.wButtons |= b.button;
+    if (held(KeyAction::Reload) && WeaponOut()) // on foot A is Action: R must not open doors
+        g.wButtons |= XINPUT_GAMEPAD_A;
     // Walk (held): the movement keys deflect the left stick only to WalkSpeed (Sam's speed follows the stick).
     // Never inside the title's stick dead zone (kMinKeyboardMove, issue #35).
     const float move = std::max(kMinKeyboardMove, g_keyboardMoveScale * (held(KeyAction::Walk) ? kb.walkSpeed : 1.0f));
@@ -231,6 +233,33 @@ uint16_t AutoPressButtons(const std::vector<AutoPress>& script, uint32_t frame)
     return g.wButtons;
 }
 
+static std::atomic<bool> g_weaponOut;
+void SetWeaponOut(bool out) { g_weaponOut = out; }
+bool WeaponOut() { return g_weaponOut; }
+
+static std::atomic<int> g_quickRequest{ int(QuickRequest::None) };
+void RequestQuick(QuickRequest request) { g_quickRequest = int(request); }
+QuickRequest TakeQuickRequest() { return QuickRequest(g_quickRequest.exchange(int(QuickRequest::None))); }
+
+void PollQuickKeys(bool (*down)(int vk))
+{
+    static bool wasSave = false, wasLoad = false;
+    const KeyBindings kb = CurrentKeyBindings();
+    auto held = [&](KeyAction a)
+    {
+        for (int vk : kb.keys[int(a)])
+            if (down(vk))
+                return true;
+        return false;
+    };
+    const bool save = held(KeyAction::QuickSave), load = held(KeyAction::QuickLoad);
+    if (save && !wasSave)
+        RequestQuick(QuickRequest::Save);
+    if (load && !wasLoad)
+        RequestQuick(QuickRequest::Load);
+    wasSave = save, wasLoad = load;
+}
+
 static std::atomic<bool> g_inputBlocked, g_waitRelease;
 void SetInputBlocked(bool blocked)
 {
@@ -254,6 +283,48 @@ void FilterMenuShortcut(XINPUT_GAMEPAD& g, bool escapeDown, bool& waitRelease)
 }
 
 static bool KeyDown(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+// SCDA_AUTOKEY=<frame>:<key>[:<frames>],...: scripted keys (keybinds.h names) through the [Keys]
+// bindings, for end-to-end key tests. Held kAutoPressFrames unless <frames> is given.
+struct AutoKey
+{
+    uint32_t frame, frames;
+    int vk;
+};
+static std::vector<AutoKey> g_autoKeys;
+static uint32_t g_autoKeyFrame;
+static bool AutoKeyDown(int vk)
+{
+    for (const AutoKey& k : g_autoKeys)
+        if (k.vk == vk && g_autoKeyFrame >= k.frame && g_autoKeyFrame < k.frame + k.frames)
+            return true;
+    return false;
+}
+static std::vector<AutoKey> ParseAutoKeys(const char* text)
+{
+    std::vector<AutoKey> out;
+    std::string s = text ? text : "";
+    for (size_t pos = 0; pos < s.size();)
+    {
+        size_t end = s.find(',', pos);
+        if (end == std::string::npos)
+            end = s.size();
+        const std::string item = s.substr(pos, end - pos);
+        pos = end + 1;
+        const size_t c1 = item.find(':');
+        if (c1 == std::string::npos)
+            continue;
+        const size_t c2 = item.find(':', c1 + 1);
+        std::string name = item.substr(c1 + 1, c2 == std::string::npos ? std::string::npos : c2 - c1 - 1);
+        for (auto& c : name)
+            c = char(tolower((unsigned char)c));
+        const int vk = KeyCodeFromName(name);
+        const int frames = c2 == std::string::npos ? int(kAutoPressFrames) : atoi(item.c_str() + c2 + 1);
+        if (vk && frames > 0)
+            out.push_back({ uint32_t(atoi(item.c_str())), uint32_t(frames), vk });
+    }
+    return out;
+}
 
 #ifndef _WIN32
 bool HostWindowFocused(); // platform host window (SDL3)
@@ -340,6 +411,8 @@ SCDA_IMPORT(XamInputGetState)
     // A scripted run ignores the keyboard and mouse, so typing elsewhere cannot leak into it.
     if (script.empty() && GameWindowFocused())
     {
+        if (!InputBlocked())
+            PollQuickKeys(KeyDown);
         XINPUT_GAMEPAD k = KeyboardGamepad(KeyDown);
         keyboardActive = k.wButtons || k.bLeftTrigger || k.bRightTrigger || k.sThumbLX || k.sThumbLY || k.sThumbRX || k.sThumbRY ||
             (mouse.mouseLook && (dx || dy || wheel));
@@ -397,6 +470,20 @@ SCDA_IMPORT(XamInputGetState)
         g_waitRelease = wait;
     }
     AutoPressApply(script, uint32_t(Frames().FramesEnded()), g);
+    static const bool autoKeys = [] { g_autoKeys = ParseAutoKeys(getenv("SCDA_AUTOKEY")); return !g_autoKeys.empty(); }();
+    if (autoKeys)
+    {
+        g_autoKeyFrame = uint32_t(Frames().FramesEnded());
+        PollQuickKeys(AutoKeyDown);
+        const XINPUT_GAMEPAD k = KeyboardGamepad(AutoKeyDown);
+        g.wButtons |= k.wButtons;
+        g.bLeftTrigger = std::max(g.bLeftTrigger, k.bLeftTrigger);
+        g.bRightTrigger = std::max(g.bRightTrigger, k.bRightTrigger);
+        if (k.sThumbLX || k.sThumbLY)
+            g.sThumbLX = k.sThumbLX, g.sThumbLY = k.sThumbLY;
+        if (k.sThumbRX || k.sThumbRY)
+            g.sThumbRX = k.sThumbRX, g.sThumbRY = k.sThumbRY;
+    }
     // SCDA_TRACE_INPUT=1: every poll (frame, host thread, mouse delta, foreground, sticks/buttons).
     static const bool trace = getenv("SCDA_TRACE_INPUT") != nullptr;
     if (trace)

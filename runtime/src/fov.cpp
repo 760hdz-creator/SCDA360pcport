@@ -7,6 +7,7 @@
 #include <fov.h>
 #include <input.h>
 #include "gpu/draw_state.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -75,6 +76,37 @@ void StoreFloat(uint32_t a, float v)
 
 } // namespace
 
+uint32_t FovController() { return g_controller; }
+
+// FName index of a name (scan of GNames), 0 when absent. Cached per name.
+uint32_t GuestFNameIndex(const char* name)
+{
+    static std::unordered_map<std::string, uint32_t> cache;
+    if (auto it = cache.find(name); it != cache.end() && it->second && GuestFNameOf(it->second) == name)
+        return it->second;
+    for (uint32_t i = 1, n = GuestLoad32(0x82F284D8); i < n && i < 2000000; i++)
+        if (GuestFNameOf(i) == name)
+            return cache[name] = i;
+    return 0;
+}
+
+// The controller's pawn property offset (0 when absent) and pawn object.
+uint32_t FovPawn()
+{
+    static uint32_t cls = 0, off = 0;
+    if (!g_controller)
+        return 0;
+    if (cls != g_controllerClass)
+        cls = g_controllerClass, off = PropertyOffset(cls, "Pawn");
+    return off ? GuestLoad32(g_controller + off) : 0;
+}
+
+uint32_t FovPawnPropertyOffset(const char* name)
+{
+    const uint32_t pawn = FovPawn();
+    return pawn && GuestRangeReadable(g_base + pawn, 0x50) ? PropertyOffset(GuestLoad32(pawn + 0x24), name) : 0;
+}
+
 void SetFovOverride(float degrees) { g_userFov = degrees; }
 
 void FovReset()
@@ -130,7 +162,7 @@ void FovTick()
     static const char* dumpNames = getenv("SCDA_DUMP_NAMES");
     static const char* dumpProps = getenv("SCDA_DUMP_PROPS");
     static bool dumped = false;
-    if ((dumpNames || dumpProps) && !dumped && g_controller)
+    if ((dumpNames || dumpProps || getenv("SCDA_FIND_PROP")) && !dumped && g_controller)
     {
         dumped = true;
         auto lower = [](std::string s) {
@@ -154,6 +186,18 @@ void FovTick()
                 if (const std::string name = GuestFNameOf(i); matches(lower(dumpNames), lower(name), true))
                     RuntimeLog("[names] %u %s\n", i, name.c_str());
         const uint32_t data = GuestLoad32(0x82E1F994), num = GuestLoad32(0x82E1F998);
+        // SCDA_FIND_PROP=<name>[,<name>..]: every class that declares a field with that name, and its offset.
+        static const char* findProp = getenv("SCDA_FIND_PROP");
+        if (findProp && data && num < 4000000 && GuestRangeReadable(g_base + data, size_t(num) * 4))
+            for (uint32_t i = 0; i < num; i++)
+            {
+                const uint32_t o = GuestLoad32(data + i * 4);
+                if (!o || !GuestRangeReadable(g_base + o, 0x50) || ClassName(o) != "Class")
+                    continue;
+                for (uint32_t f = GuestLoad32(o + 0x40), n = 0; f && n < 4000; f = GuestLoad32(f + 0x30), n++)
+                    if (matches(findProp, NameOf(f), false))
+                        RuntimeLog("[findprop] %s.%s %s +%X\n", NameOf(o).c_str(), NameOf(f).c_str(), ClassName(f).c_str(), GuestLoad32(f + 0x48) >> 16);
+            }
         if (dumpProps && data && num < 4000000 && GuestRangeReadable(g_base + data, size_t(num) * 4))
             for (uint32_t i = 0; i < num; i++)
             {
@@ -200,6 +244,38 @@ void FovTick()
             RuntimeLog("[state] %s%s wheel mode %d\n", stateName.empty() ? "?" : stateName.c_str(), paused ? " (paused)" : "", int(mode));
         lastName = stateName, lastPaused = paused;
         SetWheelMode(mode);
+    }
+    // Weapon out (input.h SetWeaponOut): the pawn's WeaponStance (0 = holstered, 2 = drawn, seen in
+    // Kinshasa 1 when X draws the pistol). The offset is looked up once per pawn class.
+    {
+        static uint32_t pawnClass = 0, stanceOff = 0;
+        const uint32_t pawn = FovPawn();
+        const uint32_t cls = pawn && GuestRangeReadable(g_base + pawn, 0x50) ? GuestLoad32(pawn + 0x24) : 0;
+        if (cls != pawnClass)
+            pawnClass = cls, stanceOff = cls ? PropertyOffset(cls, "WeaponStance") : 0;
+        SetWeaponOut(stanceOff && GuestLoad32(pawn + stanceOff) != 0);
+    }
+    // SCDA_TRACE_PAWN=<prop>[,<prop>..]: log the pawn's 32-bit value at each property's offset on change.
+    if (static const char* tracePawn = getenv("SCDA_TRACE_PAWN"); tracePawn)
+    {
+        static std::unordered_map<std::string, uint32_t> last;
+        const uint32_t pawn = FovPawn();
+        std::string list = tracePawn;
+        for (size_t p = 0; pawn && p < list.size();)
+        {
+            const size_t e = std::min(list.find(',', p), list.size());
+            const std::string prop = list.substr(p, e - p);
+            p = e + 1;
+            if (const uint32_t off = FovPawnPropertyOffset(prop.c_str()))
+            {
+                const uint32_t v = GuestLoad32(pawn + off);
+                if (auto it = last.find(prop); it == last.end() || it->second != v)
+                {
+                    last[prop] = v;
+                    RuntimeLog("[pawn] %s +%X = %08X\n", prop.c_str(), off, v);
+                }
+            }
+        }
     }
     // Mouse look (input.h MouseToLook): every tick, this tick's mouse total into aMouseX/aMouseY (0 when
     // idle, so a value never lingers). Only while the controller object still has its class (not stale

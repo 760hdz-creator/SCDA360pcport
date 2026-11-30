@@ -541,7 +541,7 @@ void ControlsTab()
         ResetKeys(-1), g_keyNotice.clear();
     Hint("Defaults follow the PC version: WASD move, Space jump, F action, C crouch, E equip, R reload, "
          "Q switch shoulder, Z zoom, Tab/O OPSAT, Shift/M quick OPSAT, Ctrl inventory, X whistle, 2/3/4 goggles, "
-         "left/right mouse fire/knock out, Caps Lock walk. Saved in settings.ini [Keys].");
+         "left/right mouse fire/knock out, Caps Lock walk, F5/F8 quick save/load. Saved in settings.ini [Keys].");
     if (ImGui::BeginTable("keys", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
     {
         ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, em * 12.5f);

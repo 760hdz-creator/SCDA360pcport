@@ -4,9 +4,12 @@
 // vtable +852 = sub_829BAE10 = TRAVELDATA=TRUE/FALSE writer,
 // sub_829B4EF8 = TRAVELDATA= / LOADGAME FILENAME= reader, sub_821D16E0 = launch-data builder
 // (r3 = UTF-16 BE command line).
+#include <input.h>
 #include <runtime.h>
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -80,6 +83,8 @@ void TravelTraceReset()
 }
 static std::string GuestFName(uint32_t index);
 static void ForceEndMission(PPCContext& ctx, uint8_t* base);
+static void CallEvents(PPCContext& ctx, uint8_t* base);
+static void QuickSaveLoad(PPCContext& ctx, uint8_t* base);
 
 // SCDA_FORCE_TRAVEL=<tick>:<url>: at engine tick <tick> call UGameEngine::SetClientTravel
 // sub_825C0A10(this, Client->Viewports(0), url, bItems = 1, TRAVEL_Absolute) once, standing in for
@@ -113,6 +118,27 @@ PPC_FUNC(sub_825C6C68)
         ctx = saved;
     }
     ForceEndMission(ctx, base);
+    CallEvents(ctx, base);
+    QuickSaveLoad(ctx, base);
+    // SCDA_TRACE_SAVEGAME=1: UEngine SavegameName (+E8 FString), SavegameDevice (+F4), bWantSavegame (+FC),
+    // bWantLoadgame (+100) on change (save/load requests the engine tick carries out).
+    if (static const bool traceSave = getenv("SCDA_TRACE_SAVEGAME") != nullptr; traceSave)
+    {
+        static uint32_t last[5];
+        const uint32_t engine = ctx.r3.u32;
+        const uint32_t now[5] = { GuestLoad32(engine + 0xE8), GuestLoad32(engine + 0xEC), GuestLoad32(engine + 0xF4),
+            GuestLoad32(engine + 0xFC), GuestLoad32(engine + 0x100) };
+        if (memcmp(now, last, sizeof(now)))
+        {
+            memcpy(last, now, sizeof(now));
+            std::string name;
+            for (uint32_t i = 0; now[0] && i < now[1] && i < 64; i++)
+                if (const uint16_t c = GuestLoad16(now[0] + i * 2))
+                    name += c < 0x80 ? char(c) : '?';
+            RuntimeLog("[savegame] engine %08X name \"%s\" device %d wantSave %u wantLoad %u\n", engine, name.c_str(), int(now[2]),
+                now[3], now[4]);
+        }
+    }
     FovTick();
     __imp__sub_825C6C68(ctx, base);
 }
@@ -218,4 +244,113 @@ static void ForceEndMission(PPCContext& ctx, uint8_t* base)
         PPC_CALL_INDIRECT_FUNC(GuestLoad32(GuestLoad32(g_missionObject) + 16));
     }
     ctx = saved;
+}
+
+uint32_t FovController();                 // fov.cpp
+uint32_t GuestFNameIndex(const char* name); // fov.cpp
+
+// Calls a script function on the player controller, on the engine thread. Parms are zeroed, then
+// the first one is an FString (TArray<TCHAR>: data, num incl. the terminator, max; UTF-16) when given.
+bool CallControllerFunction(PPCContext& ctx, uint8_t* base, const char* name, const char* stringArg = nullptr)
+{
+    const uint32_t controller = FovController(), index = GuestFNameIndex(name);
+    if (!controller || !index)
+        return false;
+    const PPCContext saved = ctx;
+    ctx.r3.u64 = controller;
+    ctx.r4.u64 = index;
+    ctx.r5.u64 = 0;
+    sub_8258E908(ctx, base);
+    const uint32_t function = ctx.r3.u32;
+    if (function)
+    {
+        static uint32_t parms = GuestAllocVirtual(256, 16);
+        static uint32_t text = GuestAllocVirtual(512, 16);
+        memset(g_base + parms, 0, 256);
+        if (stringArg)
+        {
+            const uint32_t len = std::min<uint32_t>(uint32_t(strlen(stringArg)), 255);
+            for (uint32_t i = 0; i < len; i++)
+                GuestStore16(text + i * 2, uint8_t(stringArg[i]));
+            GuestStore16(text + len * 2, 0);
+            GuestStore32(parms + 0, text);
+            GuestStore32(parms + 4, len + 1);
+            GuestStore32(parms + 8, len + 1);
+        }
+        ctx.r3.u64 = controller;
+        ctx.r4.u64 = function;
+        ctx.r5.u64 = parms;
+        ctx.r6.u64 = 0;
+        PPC_CALL_INDIRECT_FUNC(GuestLoad32(GuestLoad32(controller) + 16));
+    }
+    ctx = saved;
+    RuntimeLog("[event] %s%s%s on %08X: function %08X\n", name, stringArg ? " " : "", stringArg ? stringArg : "", controller, function);
+    return function != 0;
+}
+
+// SCDA_CALL_EVENT=<tick>:<function>|><console command>[,..]: at that engine tick (counted from the first
+// tick with a controller), call the controller's script function (diagnostic: quick save/load).
+static void CallEvents(PPCContext& ctx, uint8_t* base)
+{
+    static const char* spec = getenv("SCDA_CALL_EVENT");
+    static uint32_t tick = 0;
+    if (!spec || !FovController())
+        return;
+    tick++;
+    for (const char* p = spec; *p;)
+    {
+        const uint32_t at = uint32_t(strtoul(p, nullptr, 10));
+        const char* colon = strchr(p, ':');
+        const char* comma = strchr(p, ',');
+        if (!colon || (comma && comma < colon))
+            break;
+        const std::string name(colon + 1, comma ? comma : colon + strlen(colon));
+        if (at == tick && name[0] == '>') // ">Loadgame filename=quicksave": a console command
+        {
+            CallControllerFunction(ctx, base, "ConsoleCommand", name.c_str() + 1);
+        }
+        else if (at == tick)
+            CallControllerFunction(ctx, base, name.c_str());
+        if (!comma)
+            break;
+        p = comma + 1;
+    }
+}
+
+// Quick save / load keys (GitHub #1, input.h RequestQuick), on the engine tick (r3 = UGameEngine).
+// Save = the controller's QuickSaveGame (the pause menu's QUICK SAVE: SAVEGAME FILENAME=quicksave),
+// only while Sam moves freely (WheelMode::Move: not paused, no cinematic, keypad or menu).
+// Load = console "Loadgame filename=quicksave" when that save exists. QuickSaveGame leaves UEngine
+// SavegameDevice (+F4) at 0, and so does Loadgame, which then shows "The storage device is unavailable";
+// the menu's own load runs with 1 (the hard drive), so 1 is written after the command.
+static void QuickSaveLoad(PPCContext& ctx, uint8_t* base)
+{
+    const QuickRequest request = TakeQuickRequest();
+    if (request == QuickRequest::None)
+        return;
+    const uint32_t engine = ctx.r3.u32;
+    if (!FovController())
+    {
+        RuntimeLog("[quick] %s ignored: no level\n", request == QuickRequest::Save ? "save" : "load");
+        return;
+    }
+    if (request == QuickRequest::Save)
+    {
+        if (WheelModeNow() != WheelMode::Move)
+        {
+            RuntimeLog("[quick] save ignored: not in free movement\n");
+            return;
+        }
+        CallControllerFunction(ctx, base, "QuickSaveGame");
+        return;
+    }
+    extern std::string g_contentDir;
+    std::error_code ec;
+    if (!std::filesystem::exists(std::filesystem::path(g_contentDir) / "00000001" / "quicksave" / "quicksave.sav", ec))
+    {
+        RuntimeLog("[quick] load ignored: no quick save yet\n");
+        return;
+    }
+    CallControllerFunction(ctx, base, "ConsoleCommand", "Loadgame filename=quicksave");
+    GuestStore32(engine + 0xF4, 1); // after: Loadgame sets it to 0; the engine loads on its next tick
 }

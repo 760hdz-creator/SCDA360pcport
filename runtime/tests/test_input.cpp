@@ -401,7 +401,9 @@ TEST(key_bindings_pc_defaults)
     auto on = [&](KeyAction a, int vk) { auto& l = b.keys[int(a)]; return std::find(l.begin(), l.end(), vk) != l.end(); };
     CHECK(on(KeyAction::Y, VK_SPACE));      // Jump
     CHECK(on(KeyAction::A, 'F'));           // Action
-    CHECK(on(KeyAction::A, 'R'));           // Reload (weapon out)
+    CHECK(on(KeyAction::Reload, 'R'));      // Reload (weapon out only)
+    CHECK(!on(KeyAction::A, 'R'));
+    CHECK(on(KeyAction::QuickSave, VK_F1 + 4) && on(KeyAction::QuickLoad, VK_F1 + 7)); // F5 / F8
     CHECK(on(KeyAction::A, VK_RETURN));
     CHECK(on(KeyAction::Back, VK_TAB));     // OPSAT
     CHECK(on(KeyAction::Back, 'O'));
@@ -457,4 +459,33 @@ TEST(key_names_round_trip)
     }
     CHECK(named > 100);
     CHECK(KeyNameFromCode(VK_F1).empty()); // the menu key
+}
+
+// R presses A only with a weapon out (on foot A is Action); F5/F8 request once per press.
+TEST(reload_key_and_quick_keys)
+{
+    SetKeyBindings(DefaultKeyBindings());
+    static int held;
+    auto down = [](int vk) { return held && vk == held; };
+    held = 'R';
+    SetWeaponOut(false);
+    CHECK_EQ(KeyboardGamepad(down).wButtons, uint16_t(0));
+    SetWeaponOut(true);
+    CHECK_EQ(KeyboardGamepad(down).wButtons, uint16_t(XINPUT_GAMEPAD_A));
+    SetWeaponOut(false);
+    held = 0;
+    PollQuickKeys(down);
+    TakeQuickRequest();
+    held = VK_F1 + 4;
+    PollQuickKeys(down);
+    CHECK(TakeQuickRequest() == QuickRequest::Save);
+    PollQuickKeys(down); // still held: no repeat
+    CHECK(TakeQuickRequest() == QuickRequest::None);
+    held = 0;
+    PollQuickKeys(down);
+    held = VK_F1 + 7;
+    PollQuickKeys(down);
+    CHECK(TakeQuickRequest() == QuickRequest::Load);
+    held = 0;
+    PollQuickKeys(down);
 }

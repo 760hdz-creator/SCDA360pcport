@@ -10,7 +10,8 @@
 // A=Action, B=Posture, X=Equip, Y=Jump, Start=Pause, Back=OPSAT, Up=WaveVision, Down=Whistle,
 // Left=NightVision, Right=ThermalVision, LB=QuickOPSAT, RB=Inventory, LS=Shoulder, RS=Zoom,
 // LT=AltFire, RT=Fire; MoveForward MoveBack MoveLeft MoveRight (left stick), LookUp LookDown
-// LookLeft LookRight (right stick), Walk (held: the left stick at [Input] WalkSpeed, 0.1..1).
+// LookLeft LookRight (right stick), Walk (held: the left stick at [Input] WalkSpeed, 0.1..1),
+// Reload (A with a weapon out only), QuickSave, QuickLoad.
 #pragma once
 #include <string>
 #include <utility>
@@ -20,6 +21,9 @@ enum class KeyAction
 {
     A, B, X, Y, Start, Back, Up, Down, Left, Right, LB, RB, LS, RS, LT, RT,
     MoveForward, MoveBack, MoveLeft, MoveRight, LookUp, LookDown, LookLeft, LookRight, Walk,
+    Reload,    // A, only while a weapon is out (on foot A is Action)
+    QuickSave, // the game's QuickSaveGame (pause menu QUICK SAVE)
+    QuickLoad, // loads that quick save
     Count
 };
 

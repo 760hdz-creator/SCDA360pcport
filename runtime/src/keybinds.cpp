@@ -41,6 +41,9 @@ const ActionInfo kActions[] = {
     { "LookLeft", "LookLeft", "Look left" },
     { "LookRight", "LookRight", "Look right" },
     { "Walk", "Walk", "Walk slowly (hold)" },
+    { "Reload", "Reload", "Reload (weapon out)" },
+    { "QuickSave", "QuickSave", "Quick save" },
+    { "QuickLoad", "QuickLoad", "Quick load" },
 };
 static_assert(sizeof(kActions) / sizeof(kActions[0]) == size_t(KeyAction::Count));
 
@@ -82,7 +85,7 @@ KeyBindings DefaultKeyBindings()
 {
     KeyBindings b;
     auto set = [&](KeyAction a, std::initializer_list<int> vks) { b.keys[int(a)] = vks; };
-    set(KeyAction::A, { 'F', VK_RETURN, 'R' });            // Action; Reload with a weapon out
+    set(KeyAction::A, { 'F', VK_RETURN });                 // Action; Reload with a weapon out
     set(KeyAction::B, { 'C', VK_BACK, VK_INSERT, VK_NUMPAD0 }); // Posture; back in menus
     set(KeyAction::X, { 'E', VK_MBUTTON });                 // Equip / use
     set(KeyAction::Y, { VK_SPACE });                        // Jump
@@ -107,6 +110,9 @@ KeyBindings DefaultKeyBindings()
     set(KeyAction::LookLeft, { 'J' });
     set(KeyAction::LookRight, { 'L' });
     set(KeyAction::Walk, { VK_CAPITAL });
+    set(KeyAction::Reload, { 'R' });
+    set(KeyAction::QuickSave, { VK_F1 + 4 }); // F5
+    set(KeyAction::QuickLoad, { VK_F1 + 7 }); // F8
     return b;
 }
 

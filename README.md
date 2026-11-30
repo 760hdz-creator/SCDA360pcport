@@ -76,7 +76,8 @@ How, in plain terms:
 - **PC-style keyboard and mouse controls, rebindable in game (GitHub #1).** The default keys now follow the PC
   version's layout with the changes suggested in the issue: Space jump, F action, C crouch, E equip, R reload,
   Q switch shoulder, Z zoom, Tab or O OPSAT, Shift or M quick OPSAT, Ctrl inventory, X whistle, 2/3/4 night,
-  thermal and wave vision, left mouse fire, right mouse knock out. Walk (slow movement) moved to Caps Lock.
+  thermal and wave vision, left mouse fire, right mouse knock out, **F5 quick save and F8 quick load**. R only
+  reloads (with a weapon out), so it never opens a door by mistake. Walk (slow movement) moved to Caps Lock.
   The new **F1 > Controls** tab changes any key: click it and press the new one. The on-screen key icons show
   your keys.
 
@@ -289,16 +290,18 @@ AutoInstall=0
   the controller button each one presses: `Action` (A), `Posture` (B), `Equip` (X), `Jump` (Y), `Pause` (Start),
   `OPSAT` (Back), `WaveVision` `Whistle` `NightVision` `ThermalVision` (d-pad up, down, left, right),
   `QuickOPSAT` (LB), `Inventory` (RB), `Shoulder` (L3), `Zoom` (R3), `AltFire` (LT), `Fire` (RT),
-  `MoveForward MoveBack MoveLeft MoveRight LookUp LookDown LookLeft LookRight Walk`. The button names
+  `MoveForward MoveBack MoveLeft MoveRight LookUp LookDown LookLeft LookRight Walk`, `Reload` (A, only with a
+  weapon out), `QuickSave`, `QuickLoad`. The button names
   (`A`, `LB`, ...) work too. Keys: letters, digits, `F2`-`F24`, `Space Enter Escape Tab Backspace Shift Ctrl Alt
   CapsLock Up Down Left Right Insert Delete Home End PageUp PageDown Numpad0`-`Numpad9 NumpadDecimal NumpadPlus
   NumpadMinus NumpadStar NumpadSlash Semicolon Equals Comma Minus Period Slash Backquote LBracket Backslash
   RBracket Quote Mouse1`-`Mouse5`. A key you bind to one action is taken off the others.
-- Default keys: WASD move, mouse look, Space jump, F (or Enter, R) action and reload, C crouch, E or middle mouse
+- Default keys: WASD move, mouse look, Space jump, F (or Enter) action, R reload, C crouch, E or middle mouse
   equip, Q back to wall / switch shoulder, Z or 1 zoom, Tab or O OPSAT, Shift or M quick OPSAT, Ctrl switch weapon
   (hold: inventory), X or Delete whistle, 2 night vision, 3 thermal, 4 wave vision, left mouse fire, right mouse
-  knock out, Esc pause, Caps Lock walk. Arrow keys are the d-pad (menus). The PC version's F5/F8 quick save and
-  load have no console equivalent.
+  knock out, Esc pause, Caps Lock walk, F5 quick save, F8 quick load. Arrow keys are the d-pad (menus).
+- Quick save uses the game's own QUICK SAVE (the same slot as the pause menu's) and works while you're in control
+  of Sam (not paused, not in a cutscene or menu). Quick load loads that save.
 - `WalkSpeed` (0.1-1): how far the movement keys push the stick while `Walk` is held.
 - `WheelMoveSpeed=1`: in game, the mouse wheel sets how fast the movement keys move Sam (4 steps, wheel up =
   faster), like the PC version. `0` = the wheel is d-pad up/down instead. In menus the wheel always scrolls.

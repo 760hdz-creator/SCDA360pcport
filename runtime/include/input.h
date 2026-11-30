@@ -62,6 +62,15 @@ void MouseLookAdd(float aMouseX, float aMouseY);
 void MouseLookTake(float& aMouseX, float& aMouseY);
 
 // The F1 menu is open: the title sees an idle pad (no pad, keyboard or mouse input reaches it).
+// The pawn has a weapon out (fov.cpp, each engine tick): the Reload key presses A only then.
+void SetWeaponOut(bool out);
+bool WeaponOut();
+// Quick save / load keys (edge-triggered in the input poll), carried out on the engine tick (travel_trace.cpp).
+enum class QuickRequest { None, Save, Load };
+void RequestQuick(QuickRequest request);
+QuickRequest TakeQuickRequest();
+// Edge detection for the QuickSave / QuickLoad keys: a press (not a hold) requests once.
+void PollQuickKeys(bool (*down)(int vk));
 void SetInputBlocked(bool blocked);
 bool InputBlocked();
 // Menu shortcut hygiene: L3+R3 held together never reaches the title (it toggles the menu), and
