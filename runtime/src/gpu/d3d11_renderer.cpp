@@ -526,6 +526,28 @@ struct DrawResources
     std::vector<PendingFence> pendingFences;
     std::unordered_map<uint64_t, ComPtr<ID3D11VertexShader>> vs;
     std::unordered_map<uint64_t, ComPtr<ID3D11PixelShader>> ps;
+    // Per-draw shader facts (ShaderTextureFetchSlots, ShaderConstantRange) by blob (blobs live as long
+    // as the shader cache), with the last VS and PS remembered: no mutex or hash lookup per draw (GitHub #2).
+    struct ShaderMeta
+    {
+        uint32_t texSlots = 0;
+        std::pair<uint32_t, uint32_t> range{ 0, 0 };
+    };
+    std::unordered_map<const ShaderBlob*, ShaderMeta> shaderMeta;
+    const ShaderBlob* lastMetaBlob[2] = {};
+    const ShaderMeta* lastMeta[2] = {};
+    const ShaderMeta& Meta(const ShaderBlob* blob, uint32_t stage)
+    {
+        if (lastMetaBlob[stage] != blob)
+        {
+            auto [it, added] = shaderMeta.try_emplace(blob);
+            if (added)
+                it->second = { ShaderTextureFetchSlots(*blob), ShaderConstantRange(*blob) };
+            lastMetaBlob[stage] = blob;
+            lastMeta[stage] = &it->second;
+        }
+        return *lastMeta[stage];
+    }
     // Fixed-function state by the registers it is built from.
     std::unordered_map<uint64_t, ComPtr<ID3D11BlendState>> blend;
     std::map<std::tuple<uint32_t, int32_t, float>, ComPtr<ID3D11RasterizerState>> raster; // flags, depth bias, slope
@@ -2540,7 +2562,8 @@ void D3D11Renderer::ExecuteDraw(const DrawCall& d, const Frame& frame)
         m_lastSkipped++;
         return;
     }
-    const uint32_t texSlots = ShaderTextureFetchSlots(*d.vs) | ShaderTextureFetchSlots(*d.ps);
+    const DrawResources::ShaderMeta& vsMeta = r.Meta(d.vs, 0), &psMeta = r.Meta(d.ps, 1);
+    const uint32_t texSlots = vsMeta.texSlots | psMeta.texSlots;
     static const bool traceClearQuads = getenv("SCDA_TRACE_DEPTH_ALIAS") != nullptr;
     if (traceClearQuads && d.vs->hash == 0x10e10ea90b97dff6ull) // D3D clear quads: vertex 0 z + colour
         RuntimeLog("[zalias] frame %llu clear quad color %08X mode %u z %g colour %g %g %g %g\n", m_presented, r.regs[kRegRbColorInfo],
@@ -2558,7 +2581,7 @@ void D3D11Renderer::ExecuteDraw(const DrawCall& d, const Frame& frame)
     }
     if (r.cbRing)
     {
-        const std::pair<uint32_t, uint32_t> need[2] = { ShaderConstantRange(*d.vs), ShaderConstantRange(*d.ps) };
+        const std::pair<uint32_t, uint32_t> need[2] = { vsMeta.range, psMeta.range };
         for (uint32_t stage = 0; stage < 2; stage++)
             if (r.aluDirty[stage] || need[stage].first < r.aluLo[stage] || need[stage].second > r.aluHi[stage])
                 UploadAluSlice(stage, need[stage].first, need[stage].second);
@@ -2954,6 +2977,14 @@ void D3D11Renderer::ExecuteDraw(const DrawCall& d, const Frame& frame)
     else
         m_context->Draw(d.indexCount, autoOffset);
     m_lastDrawn++;
+    // SCDA_TRACE_FRAME_DRAWS=<present> (debug): every executed draw of that present (gaps in the
+    // index = skipped draws). Compare a good and a bad frame of a flickering scene.
+    static unsigned long long fdPresent = 0;
+    static const bool fdOn = getenv("SCDA_TRACE_FRAME_DRAWS") && sscanf(getenv("SCDA_TRACE_FRAME_DRAWS"), "%llu", &fdPresent) == 1;
+    if (fdOn && m_presented == fdPresent)
+        RuntimeLog("[fdraw] %u vs %016llx ps %016llx rt %08X/%08X z %08X zctl %08X blend %08X mask %08X ib %08X n %u\n",
+            m_lastDrawn + m_lastSkipped - 1, (unsigned long long)d.vs->hash, (unsigned long long)d.ps->hash, r.regs[kRegRbSurfaceInfo],
+            r.regs[kRegRbColorInfo], r.regs[kRegRbDepthInfo], r.regs[0x2200], r.regs[0x2201], r.regs[0x2104], d.indexBase, d.indexCount);
     // SCDA_TRACE_QDRAWS=<first>:<last> (debug): presents in that range log each draw inside an active
     // occlusion query (which geometry the query measures; cheap, keeps the frame timing).
     static unsigned long long qdFirst = 0, qdLast = 0;

@@ -763,6 +763,18 @@ static void PolyOffset(const RegisterFile& r, float& scale, float& offset)
         scale = std::bit_cast<float>(r[0x2382]);
         offset = std::bit_cast<float>(r[0x2383]);
     }
+    // No positive offset on depth-writing draws (GitHub #2). This title keeps 6e-5 on for nearly every
+    // draw. On Okhotsk_02 (tanker helipad) the offset depth writes made the occlusion query draws
+    // (VS 5a57aac9) of lit objects read 0 in alternating frames: their light passes were culled,
+    // Sam and the bridge drew black every other frame. Without the offset on writers 0 of 24 dumped
+    // frames were bad (before: 12 of 24; all queries forced visible: 0). Non-writing passes (lights,
+    // queries) keep it, so they still win ties against the depth they test. Negative offsets are
+    // kept (Cozumel far-sea strip c5bd822f, -2e-5, writes depth).
+    // shortcut: the exact cause (why the 360 does not oscillate) is not found.
+    // SCDA_POLY_OFFSET_WRITERS=1 = old (offset on writers too).
+    static const bool writers = getenv("SCDA_POLY_OFFSET_WRITERS") != nullptr;
+    if (!writers && offset > 0.0f && (r[0x2200] & 6) == 6)
+        scale = offset = 0;
 }
 
 // Exact window-depth tie-break for positive polygon offsets, added to the viewport z offset
