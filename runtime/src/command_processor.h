@@ -17,5 +17,7 @@ void CommandProcessorReset();
 // state back to boot values, done on the CP thread between ticks. Returns once done.
 void CommandProcessorResetForRelaunch();
 void CommandProcessorStart();
+// Wakes the idle CP thread at once (an interrupt handler returned): it may be waiting for its acknowledgement.
+void CommandProcessorWake();
 void CommandProcessorSetInterruptSink(std::function<void(uint32_t source, uint32_t cpu)> sink);
 uint32_t GpuRegister(uint32_t index);
