@@ -309,6 +309,21 @@ AutoInstall=0
 
 <img src="installer.png" width="640" alt="Installer">
 
+### Linux
+
+There's a native Linux build (x86-64; no Wine or Proton). It needs a Vulkan 1.3 driver: Mesa (AMD, Intel) or the
+NVIDIA driver.
+
+1. Download `SCDA-Recomp-<version>-Linux-x64.tar.gz` from the
+   [latest release](https://git.8gramlabs.com/8gramlabs/SCDA360pcport/releases/latest) and unpack it in a folder
+   you can write to.
+2. Build the game folder from your disc: `./scda-setup /path/to/your/disc.iso` (a folder with the disc's files
+   works too). It runs the same disc check as the Windows installer.
+3. Start the game with `./scda.sh`.
+
+Everything else works like on Windows. Settings, saves and the shader cache are in `~/.local/share/SCDARecomp`
+(or `$XDG_DATA_HOME/SCDARecomp`). Controllers go through SDL3.
+
 ## Building it yourself
 
 You need: Windows 10 or 11 (64-bit), Visual Studio Build Tools 2022 (with CMake and Ninja), LLVM `clang-cl`,
@@ -325,6 +340,10 @@ sh tools/recomp.sh
 tools\build_runtime.bat
 tools\test_runtime.bat
 ```
+
+Linux (Ubuntu 24.04 or WSL, clang 18): `tools/linux/deps.sh` builds SDL3, DXVK native and vkd3d-shader (with
+`tools/linux/vkd3d-1.19-scda.patch`), then `tools/linux/package.sh` builds `scda` and the setup tools and writes
+the `.tar.gz`. The translated code in `generated/` comes from the Windows steps above.
 
 `STATE.md` has the detailed build notes, debug switches and current findings.
 

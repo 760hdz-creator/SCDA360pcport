@@ -465,6 +465,8 @@ int main(int argc, char** argv)
     g_log = fopen((std::string(exeDir) + "\\scda.log").c_str(), "w");
     AddVectoredExceptionHandler(1, CrashHandler);
 #else
+    // DXVK native picks its window system from this; ours is SDL3 (a player's own value wins).
+    setenv("DXVK_WSI_DRIVER", "SDL3", 0);
     // Saves: $XDG_DATA_HOME/SCDARecomp (see LinuxDataDir).
     const std::string data = (LinuxDataDir() / "SCDARecomp").string();
     g_contentDir = data + "/content";

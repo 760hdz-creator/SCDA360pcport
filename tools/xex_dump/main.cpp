@@ -1,8 +1,12 @@
 // xex_dump: decrypt/decompress an XEX via XenonUtils, optionally apply a title update
 // (.xexp), and write the flat big-endian image (base..base+imageSize). Also scans for the
 // register save/restore helper patterns XenonRecomp needs in its TOML config.
+#ifdef _WIN32
 #include <windows.h>
 #include <bcrypt.h>
+#else
+#include "../../runtime/src/platform/sha256.h"
+#endif
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -37,9 +41,15 @@ static bool WriteFileAtomic(const char* path, const uint8_t* data, size_t size)
         if (!out.write((const char*)data, size) || !out.flush())
             return false;
     }
+#ifdef _WIN32
     if (!MoveFileExA(tmp.c_str(), path, MOVEFILE_REPLACE_EXISTING))
     {
         DeleteFileA(tmp.c_str());
+#else
+    if (std::rename(tmp.c_str(), path) != 0) // POSIX rename replaces atomically
+    {
+        std::remove(tmp.c_str());
+#endif
         return false;
     }
     return true;
@@ -78,15 +88,19 @@ static uint32_t XexVersion(const uint8_t* xex)
 
 static std::string Sha256(const uint8_t* data, size_t size)
 {
+    uint8_t digest[32];
+#ifdef _WIN32
     BCRYPT_ALG_HANDLE alg;
     BCRYPT_HASH_HANDLE hash;
-    uint8_t digest[32];
     BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0);
     BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0);
     BCryptHashData(hash, (PUCHAR)data, (ULONG)size, 0);
     BCryptFinishHash(hash, digest, 32, 0);
     BCryptDestroyHash(hash);
     BCryptCloseAlgorithmProvider(alg, 0);
+#else
+    Sha256Digest(data, size, digest);
+#endif
     std::string hex;
     char tmp[3];
     for (uint8_t b : digest) { snprintf(tmp, 3, "%02x", b); hex += tmp; }

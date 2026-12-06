@@ -30,3 +30,6 @@ tools/**/*.lib
 __pycache__/
 .claude/settings.local.json
 tools/installer/*.zip
+
+# Linux package output
+tools/linux/dist/
