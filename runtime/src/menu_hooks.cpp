@@ -47,6 +47,22 @@ PPC_FUNC(sub_8258C230)
     // Same length (14), written over the localizer's temporary buffer: other languages keep their text
     // (the button still opens Extra Settings).
     const uint32_t text = ctx.r3.u32;
+    // SCDA_LOC_PROBE=1 (#43 diag): every localized string with Latin letters swapped for Cyrillic, to see
+    // which fonts carry Cyrillic glyphs. 2026-12-05: menu title/body/button fonts draw none (blank).
+    if (getenv("SCDA_LOC_PROBE") && text)
+    {
+        for (uint32_t i = 0;; i++)
+        {
+            const uint16_t c = PPC_LOAD_U16(text + 2 * i);
+            if (!c)
+                break;
+            if (c >= 'A' && c <= 'Z')
+                PPC_STORE_U16(text + 2 * i, uint16_t(0x0410 + (c - 'A') + (c >= 'N' ? 6 : 0)));
+            else if (c >= 'a' && c <= 'z')
+                PPC_STORE_U16(text + 2 * i, uint16_t(0x0430 + (c - 'a') + (c >= 'n' ? 6 : 0)));
+        }
+        return;
+    }
     if (Enabled() && WideEquals(base, key, "Calibrate") && WideEquals(base, text, "TV CALIBRATION"))
     {
         const char* label = "EXTRA SETTINGS";
