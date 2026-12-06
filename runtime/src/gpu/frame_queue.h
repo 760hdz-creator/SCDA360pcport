@@ -23,23 +23,35 @@
 // Block layout (32 bytes at RB_SAMPLE_COUNT_ADDR, counts little-endian GPU writes): Total A/B at
 // +0/+4, ZFail A/B +8/+12, ZPass A/B +16/+20, StencilFail A/B +24/+28. ZPass_A, the polled word,
 // is written last so a poller never sees a half-written block.
-// The title reuses a block every ~39 frames: each begin bumps the block's generation, and a result
-// for an older generation is dropped instead of overwriting the newer query. D3D points the begin
-// at the second half of a 64-byte query (begin +0x30, end +0x10 in this title), so generations are
-// keyed by the 64-byte block.
+// The title reuses a block every ~39 frames: each begin bumps the query's generation, and a result
+// for an older generation is dropped instead of overwriting the newer query. D3D points the end at
+// the first 32-byte block of its 64-byte query and the begin at the second (begin = end + 0x20; the
+// title's GetData sub_82201948 checks the marker at the end block and subtracts the begin block's
+// counts at +32), so generations are keyed by the end block. The queries are only 32-byte aligned:
+// keyed by 64-byte block, a neighbour's begin (end + 0x40 of another query, same 64 bytes) bumped
+// the generation between this end and its result, the result was dropped as "older", the marker
+// stayed and the title's drain of all queries before a save (sub_82848348) spun forever (F5 quick
+// save froze on Okhotsk_02, GitHub #2 save). SCDA_QUERY_KEY64=1: old 64-byte keys (A/B).
 constexpr uint32_t kOcclusionFallbackSamples = 4096; // fully visible (a 64x64 test quad)
 inline std::mutex& OcclusionMutex() { static std::mutex m; return m; }
 inline std::unordered_map<uint32_t, uint32_t>& OcclusionGenerations() { static std::unordered_map<uint32_t, uint32_t> m; return m; }
-inline uint32_t OcclusionGeneration(uint32_t address)
+inline uint32_t OcclusionKey(uint32_t address, bool begin)
+{
+    static const bool key64 = getenv("SCDA_QUERY_KEY64") != nullptr;
+    if (key64)
+        return address & ~0x3Fu;
+    return (begin ? address - 0x20 : address) & ~0x1Fu;
+}
+inline uint32_t OcclusionGeneration(uint32_t endAddress)
 {
     std::lock_guard lock(OcclusionMutex());
-    auto it = OcclusionGenerations().find(address & ~0x3Fu);
+    auto it = OcclusionGenerations().find(OcclusionKey(endAddress, false));
     return it == OcclusionGenerations().end() ? 0 : it->second;
 }
-inline uint32_t BumpOcclusionGeneration(uint32_t address)
+inline uint32_t BumpOcclusionGeneration(uint32_t beginAddress)
 {
     std::lock_guard lock(OcclusionMutex());
-    return ++OcclusionGenerations()[address & ~0x3Fu];
+    return ++OcclusionGenerations()[OcclusionKey(beginAddress, true)];
 }
 // Writes samples as the block's result; false (nothing written) when a newer query owns the block
 // or this generation was already answered. A write closes its generation (bump): the title reads
@@ -48,12 +60,73 @@ inline uint32_t BumpOcclusionGeneration(uint32_t address)
 // count, or the reverse) erased the new marker. The CP then took that end for a begin, the query
 // was lost and the title read 0: objects culled in alternate frames (#32). SCDA_QUERY_MULTIWRITE=1:
 // old behaviour (A/B).
+// SCDA_TRACE_QUERY_ADDR=<hex>: [qaddr] lines (parse + every result write) for blocks in that 64 KB range.
+inline bool TraceQueryAt(uint32_t address)
+{
+    static const uint32_t at = getenv("SCDA_TRACE_QUERY_ADDR") ? uint32_t(strtoul(getenv("SCDA_TRACE_QUERY_ADDR"), nullptr, 16)) : 0;
+    return at && ((address ^ at) & ~0xFFFFu) == 0;
+}
+// SCDA_WATCHDOG_QUERY=1: the last 16 query events of every 32-byte block (B begin, E end, W result
+// written, D result dropped, P ZPD skipped by predication, C ZPD on uncommitted memory), shown by the
+// watchdog for blocks the title still polls (watchdog.cpp).
+struct QueryEvent
+{
+    char kind;
+    uint32_t address, generation, current;
+    uint64_t tick;
+};
+struct QueryHistoryRing
+{
+    QueryEvent e[16]{};
+    uint32_t n = 0;
+};
+inline bool QueryHistoryOn()
+{
+    static const bool on = getenv("SCDA_WATCHDOG_QUERY") != nullptr;
+    return on;
+}
+inline std::unordered_map<uint32_t, QueryHistoryRing>& QueryHistory() { static std::unordered_map<uint32_t, QueryHistoryRing> m; return m; }
+inline void QueryHistoryAddLocked(char kind, uint32_t address, uint32_t generation, uint32_t current) // under OcclusionMutex
+{
+    QueryHistoryRing& r = QueryHistory()[address & ~0x1Fu];
+    r.e[r.n++ % 16] = { kind, address, generation, current, GetTickCount64() };
+}
+inline void QueryHistoryAdd(char kind, uint32_t address, uint32_t generation)
+{
+    if (!QueryHistoryOn())
+        return;
+    std::lock_guard lock(OcclusionMutex());
+    QueryHistoryAddLocked(kind, address, generation, OcclusionGenerations()[OcclusionKey(address, kind == 'B')]);
+}
+inline std::string QueryHistoryText(uint32_t address)
+{
+    std::lock_guard lock(OcclusionMutex());
+    std::string out;
+    auto it = QueryHistory().find(address & ~0x1Fu);
+    if (it == QueryHistory().end())
+        return " (no events)";
+    const uint64_t now = GetTickCount64();
+    const QueryHistoryRing& r = it->second;
+    for (uint32_t i = r.n > 16 ? r.n - 16 : 0; i < r.n; i++)
+    {
+        const QueryEvent& e = r.e[i % 16];
+        char buf[96];
+        snprintf(buf, sizeof(buf), " %c:%08X g%u c%u -%llums", e.kind, e.address, e.generation, e.current, (unsigned long long)(now - e.tick));
+        out += buf;
+    }
+    return out;
+}
 inline bool WriteOcclusionResult(uint32_t address, uint32_t generation, uint32_t samples)
 {
     static const bool multiWrite = getenv("SCDA_QUERY_MULTIWRITE") != nullptr;
     {
         std::lock_guard lock(OcclusionMutex());
-        uint32_t& current = OcclusionGenerations()[address & ~0x3Fu];
+        uint32_t& current = OcclusionGenerations()[OcclusionKey(address, false)];
+        if (TraceQueryAt(address))
+            RuntimeLog("[qaddr] write %08X gen %u (current %u) samples %u%s\n", address, generation, current, samples,
+                current != generation ? " DROPPED" : "");
+        if (QueryHistoryOn())
+            QueryHistoryAddLocked(current != generation ? 'D' : 'W', address, generation, current);
         if (current != generation)
             return false;
         current += !multiWrite;
@@ -240,6 +313,9 @@ public:
     void AddQuery(uint32_t address, bool end)
     {
         const uint32_t generation = end ? OcclusionGeneration(address) : BumpOcclusionGeneration(address);
+        QueryHistoryAdd(end ? 'E' : 'B', address, generation);
+        if (TraceQueryAt(address))
+            RuntimeLog("[qaddr] %s %08X gen %u (frame %llu)\n", end ? "end" : "begin", address, generation, (unsigned long long)m_next);
         std::lock_guard lock(m_mutex);
         m_lastActivity = std::chrono::steady_clock::now();
         m_openSync += end;

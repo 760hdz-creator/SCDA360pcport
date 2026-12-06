@@ -239,7 +239,7 @@ TEST(cp_event_write_zpd_keeps_marker_until_result)
     CHECK_EQ(GuestLoad32(end + 16), _byteswap_ulong(123)); // ZPass_A
     CHECK_EQ(GuestLoad32(end + 20), 0u);                   // ZPass_B
     // A new begin on the block: a late result for the old generation is dropped.
-    BumpOcclusionGeneration(block);
+    BumpOcclusionGeneration(block + 0x20); // the query's begin block (end + 0x20)
     CHECK(!WriteOcclusionResult(block, gen, 5));
     CHECK_EQ(GuestLoad32(end + 16), _byteswap_ulong(123));
     CHECK_EQ(Frames().UnansweredQueries(), 1u);

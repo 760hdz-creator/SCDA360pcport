@@ -32,7 +32,7 @@ TEST(occlusion_queries_sit_between_draws)
 {
     FrameQueue q(3);
     q.AddDraw(DrawCall{}, none);
-    q.AddQuery(0x1000, false);
+    q.AddQuery(0x1020, false); // begin: second 32-byte block of the query (end + 0x20)
     q.AddDraw(DrawCall{}, none);
     q.AddQuery(0x1000, true);
     q.EndFrame();
@@ -43,10 +43,29 @@ TEST(occlusion_queries_sit_between_draws)
     CHECK(!f.queries[0].end);
     CHECK_EQ(f.queries[1].drawIndex, 2u);
     CHECK(f.queries[1].end);
-    // The begin started a generation of the block; its end carries the same one.
+    // The begin started a generation of the query; its end carries the same one.
     CHECK_EQ(f.queries[0].generation, f.queries[1].generation);
     CHECK_EQ(f.queries[1].generation, OcclusionGeneration(0x1000));
-    CHECK_EQ(BumpOcclusionGeneration(0x1000), f.queries[1].generation + 1);
+    CHECK_EQ(BumpOcclusionGeneration(0x1020), f.queries[1].generation + 1);
+}
+
+// Review Focus: queries are only 32-byte aligned. The begin of the query below (its begin block
+// shares 64 bytes with this end block) must not make this end's result "older" (GitHub #2 save:
+// the dropped result left the marker and the title's query drain before a quick save hung).
+TEST(neighbour_begin_keeps_pending_end_result)
+{
+    TestGuestBase();
+    const uint32_t end = 0xA0683020, below = 0xA0682FE0; // below: begin at 0xA0683000
+    GuestStore32(end + 8, 0xFFFFFEED);
+    GuestStore32(end + 12, 0xFFFFFEED);
+    BumpOcclusionGeneration(end + 0x20);
+    const uint32_t g = OcclusionGeneration(end);
+    BumpOcclusionGeneration(below + 0x20); // the neighbour's begin, before this end is answered
+    CHECK(WriteOcclusionResult(end, g, 5));
+    CHECK_EQ(GuestLoad32(end + 16), __builtin_bswap32(5u));
+    CHECK(!WriteOcclusionResult(end, g, 6)); // answered once
+    BumpOcclusionGeneration(end + 0x20);     // reused: the old generation's late result is dropped
+    CHECK(!WriteOcclusionResult(end, g + 1, 7));
 }
 
 // Review Focus: a title spinning on a query result inside the frame gets its draws and queries run
@@ -282,7 +301,7 @@ TEST(late_query_gets_provisional_visible_after_one_frame)
     {
         GuestStore32(block + 16, 0xFFFFFEED);
         GuestStore32(block + 20, 0xFFFFFEED);
-        q.AddQuery(block, false);
+        q.AddQuery(block + 0x20, false);
         q.AddQuery(block, true);
     }
     q.EndFrame(); // frame 0 closes: within the cap

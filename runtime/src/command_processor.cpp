@@ -423,7 +423,17 @@ static bool ExecutePacket(uint32_t h, const Pm4Payload& p, int depth, CpStats& s
     uint32_t count = ((h >> 16) & 0x3FFF) + 1;
     // Predicated tiling: header bit 0 = run only for the selected bins (Xenia).
     if ((h & 1) && !(g_binSelect & g_binMask))
+    {
+        if (Pm4Opcode(h) == kOpEventWriteZpd)
+        {
+            const uint32_t za = GuestPhysical(GpuRegister(kRegSampleCountAddr));
+            QueryHistoryAdd('P', za, 0);
+            if (TraceQueryAt(za))
+                RuntimeLog("[qaddr] ZPD %08X skipped by predication (select %llX mask %llX)\n", za, (unsigned long long)g_binSelect,
+                    (unsigned long long)g_binMask);
+        }
         return true;
+    }
     switch (Pm4Opcode(h))
     {
     case kOpEventWriteZpd:
@@ -441,7 +451,10 @@ static bool ExecutePacket(uint32_t h, const Pm4Payload& p, int depth, CpStats& s
         static const bool traceQuery = getenv("SCDA_TRACE_QUERY") != nullptr;
         uint32_t a = GuestPhysical(GpuRegister(kRegSampleCountAddr));
         if (!Committed(a, 32))
+        {
+            QueryHistoryAdd('C', a, 0);
             return true;
+        }
         bool end = (GuestLoad32(a + 16) == kQueryEnd && GuestLoad32(a + 20) == kQueryEnd) ||
                    (GuestLoad32(a + 8) == kQueryEnd && GuestLoad32(a + 12) == kQueryEnd);
         if (!end || fakeSamples >= 0)
