@@ -5,6 +5,10 @@
 #include <vkd3d_shader.h>
 #endif
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <gpu/xenos/shader_recompiler.h>
 #include <gpu/xenos/translate.h>
 
@@ -364,7 +368,7 @@ std::vector<uint8_t> CompileHlsl(const std::string& hlsl, bool pixel, std::strin
 #ifndef _WIN32
 // Linux: vkd3d-shader HLSL -> DXBC (TPF), the bytecode DXVK takes like D3D11 does. No IEEE
 // strictness flag exists there; the shader diff test compares its output with fxc's.
-std::vector<uint8_t> CompileHlsl(const std::string& hlsl, const char* profile, std::string* error)
+static std::vector<uint8_t> CompilePlatform(const std::string& hlsl, const char* profile, std::string* error)
 {
     static const vkd3d_shader_macro kVertexDefines[] = { { "SCDA_VERTEX", "1" } };
     const bool vertex = profile[0] == 'v';
@@ -405,7 +409,7 @@ std::vector<uint8_t> CompileHlsl(const std::string& hlsl, const char* profile, s
 // triangles). SCDA_FXC_FAST=1: old flags (needs a fresh shader cache).
 static const UINT kCompileFlags = D3DCOMPILE_OPTIMIZATION_LEVEL1 | (getenv("SCDA_FXC_FAST") ? 0 : D3DCOMPILE_IEEE_STRICTNESS);
 
-std::vector<uint8_t> CompileHlsl(const std::string& hlsl, const char* profile, std::string* error)
+static std::vector<uint8_t> CompilePlatform(const std::string& hlsl, const char* profile, std::string* error)
 {
     ID3DBlob* code = nullptr;
     ID3DBlob* errors = nullptr;
@@ -425,3 +429,42 @@ std::vector<uint8_t> CompileHlsl(const std::string& hlsl, const char* profile, s
     return out;
 }
 #endif
+
+// SCDA_DXBC_DIR=<dir>: DXBC by source (FNV-1a 64 of profile + source, <hash>.dxbc). Windows writes
+// every fxc result there; Linux loads a matching file instead of compiling with vkd3d-shader (A/B
+// of vkd3d against fxc, and a prebuilt pack for shaders vkd3d gets wrong or is slow on).
+std::vector<uint8_t> CompileHlsl(const std::string& hlsl, const char* profile, std::string* error)
+{
+    static const char* dir = getenv("SCDA_DXBC_DIR");
+    if (!dir)
+        return CompilePlatform(hlsl, profile, error);
+    uint64_t h = 0xcbf29ce484222325ull;
+    auto mix = [&](const char* p, size_t n) { for (size_t i = 0; i < n; i++) h = (h ^ uint8_t(p[i])) * 0x100000001b3ull; };
+    mix(profile, strlen(profile) + 1);
+    mix(hlsl.data(), hlsl.size());
+    char name[32];
+    snprintf(name, sizeof(name), "%016llx.dxbc", (unsigned long long)h);
+    const std::filesystem::path path = std::filesystem::path(dir) / name;
+#ifndef _WIN32
+    if (std::ifstream f{ path, std::ios::binary })
+    {
+        std::vector<uint8_t> out((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if (!out.empty())
+        {
+            if (error)
+                error->clear();
+            return out;
+        }
+    }
+    return CompilePlatform(hlsl, profile, error);
+#else
+    std::vector<uint8_t> out = CompilePlatform(hlsl, profile, error);
+    if (!out.empty())
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        std::ofstream(path, std::ios::binary).write((const char*)out.data(), std::streamsize(out.size()));
+    }
+    return out;
+#endif
+}

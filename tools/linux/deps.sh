@@ -1,5 +1,6 @@
 # tools/linux/deps.sh (run in WSL as dev): builds SDL3 (external/SDL), DXVK v2.7.1 native (SDL3 WSI) and vkd3d 1.19
-# (+ tools/linux/vkd3d-1.19-clipdistance.patch: SV_ClipDistance/SV_CullDistance in HLSL->TPF) into ~/deps/prefix.
+# (+ tools/linux/vkd3d-1.19-scda.patch: SV_ClipDistance/SV_CullDistance in HLSL->TPF; visit budget in
+# evaluate_conditionals_recurse, exponential on the translator's select chains) into ~/deps/prefix.
 # Sources: git clone --branch v2.7.1 --recursive https://github.com/doitsujin/dxvk ~/deps/dxvk;
 # git clone --branch vkd3d-1.19 https://gitlab.winehq.org/wine/vkd3d.git ~/deps/vkd3d. apt: meson ninja-build
 # glslang-tools bison flex mingw-w64-tools libvulkan-dev spirv-headers clang (and the SDL3 X11/Wayland dev packages).
@@ -14,7 +15,7 @@ rm -rf build-native
 meson setup build-native --buildtype release --prefix $P -Dnative_sdl3=enabled -Dnative_sdl2=disabled -Dnative_glfw=disabled > ~/deps/dxvk.log 2>&1 || { tail -30 ~/deps/dxvk.log; exit 1; }
 ninja -C build-native install >> ~/deps/dxvk.log 2>&1 || { tail -30 ~/deps/dxvk.log; exit 1; }; tail -1 ~/deps/dxvk.log
 echo "== vkd3d"; cd ~/deps/vkd3d
-git checkout -q libs/vkd3d-shader/tpf.c && git apply /mnt/c/SCDA-Recomp/tools/linux/vkd3d-1.19-clipdistance.patch
+git checkout -q libs/vkd3d-shader/tpf.c libs/vkd3d-shader/hlsl_codegen.c && git apply /mnt/c/SCDA-Recomp/tools/linux/vkd3d-1.19-scda.patch
 [ -f configure ] || ./autogen.sh > ~/deps/vkd3d.log 2>&1
 mkdir -p build && cd build
 ../configure --prefix=$P WIDL=x86_64-w64-mingw32-widl --disable-tests --disable-doxygen-doc >> ~/deps/vkd3d.log 2>&1 || { tail -30 ~/deps/vkd3d.log; exit 1; }

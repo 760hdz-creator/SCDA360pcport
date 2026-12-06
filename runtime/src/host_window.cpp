@@ -375,6 +375,11 @@ static void RenderThread(DisplaySettings s)
                 renderer.LastPresentedFrontbuffer() ? "frontbuffer" : "target", 1000.0 * double(presentTicks) / double(qpf.QuadPart),
                 double(t1.QuadPart - startQpc.QuadPart) / double(qpf.QuadPart));
         presentTicks = 0;
+        // SCDA_RENDER_DELAY_MS=<ms>: sleep after every present of 500+ draws (gameplay, not loading
+        // screens): a slow host GPU (llvmpipe) on a fast PC.
+        static const unsigned renderDelay = getenv("SCDA_RENDER_DELAY_MS") ? unsigned(atoi(getenv("SCDA_RENDER_DELAY_MS"))) : 0;
+        if (renderDelay && renderer.LastDrawn() >= 500)
+            Sleep(renderDelay);
         if (dumping || tracing)
         {
             const double busyMs = 1000.0 * double(busyTicks) / double(qpf.QuadPart);

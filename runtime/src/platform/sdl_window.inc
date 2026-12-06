@@ -136,9 +136,13 @@ static void WindowThread(DisplaySettings s)
         return;
     }
     SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
-    if (minimized && *minimized != '0')
+    const bool startMinimized = minimized && *minimized != '0';
+    if (startMinimized)
         SDL_MinimizeWindow(window);
     SDL_ShowWindow(window);
+    // X11 (WSLg) ignores a minimize request on a window that is not mapped yet: ask again once shown.
+    if (startMinimized)
+        SDL_MinimizeWindow(window);
     // Scripted runs (SCDA_AUTOPRESS) never take the mouse: an unattended window must not trap the cursor.
     const bool mouseLook = LoadInputSettings(SettingsPath()).mouseLook && !getenv("SCDA_AUTOPRESS");
     static const bool debugKeys = getenv("SCDA_DEBUG_KEYS") != nullptr;

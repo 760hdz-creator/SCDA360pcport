@@ -1,0 +1,133 @@
+diff --git a/libs/vkd3d-shader/hlsl_codegen.c b/libs/vkd3d-shader/hlsl_codegen.c
+index 522aa50..b0c1f9f 100644
+--- a/libs/vkd3d-shader/hlsl_codegen.c
++++ b/libs/vkd3d-shader/hlsl_codegen.c
+@@ -8922,9 +8922,12 @@ static bool nodes_are_equivalent(const struct hlsl_ir_node *c1, const struct hls
+ 
+ /* Replaces all conditionals in an expression chain of the form (cond ? x : y)
+  * with x or y, assuming cond = cond_value. */
++/* SCDA: the walk is not memoized and goes exponential on deep shared expression DAGs (the
++ * Xenos translator emits long select chains). A visit budget keeps it bounded; returning NULL
++ * only means "no change", so stopping early is always valid. */
+ static struct hlsl_ir_node *evaluate_conditionals_recurse(struct hlsl_ctx *ctx,
+         struct hlsl_block *block, const struct hlsl_ir_node *cond, bool cond_value,
+-        struct hlsl_ir_node *instr, const struct vkd3d_shader_location *loc)
++        struct hlsl_ir_node *instr, const struct vkd3d_shader_location *loc, unsigned int *budget)
+ {
+     struct hlsl_ir_node *operands[HLSL_MAX_OPERANDS] = {0};
+     struct hlsl_ir_expr *expr;
+@@ -8934,13 +8937,16 @@ static struct hlsl_ir_node *evaluate_conditionals_recurse(struct hlsl_ctx *ctx,
+ 
+     if (instr->type != HLSL_IR_EXPR)
+         return NULL;
++    if (!*budget)
++        return NULL;
++    --*budget;
+     expr = hlsl_ir_expr(instr);
+ 
+     if (expr->op == HLSL_OP3_TERNARY && nodes_are_equivalent(cond, expr->operands[0].node))
+     {
+         struct hlsl_ir_node *x = cond_value ? expr->operands[1].node : expr->operands[2].node;
+ 
+-        res = evaluate_conditionals_recurse(ctx, block, cond, cond_value, x, loc);
++        res = evaluate_conditionals_recurse(ctx, block, cond, cond_value, x, loc, budget);
+         return res ? res : x;
+     }
+ 
+@@ -8949,7 +8955,7 @@ static struct hlsl_ir_node *evaluate_conditionals_recurse(struct hlsl_ctx *ctx,
+         if (!expr->operands[i].node)
+             break;
+ 
+-        operands[i] = evaluate_conditionals_recurse(ctx, block, cond, cond_value, expr->operands[i].node, loc);
++        operands[i] = evaluate_conditionals_recurse(ctx, block, cond, cond_value, expr->operands[i].node, loc, budget);
+ 
+         if (operands[i])
+             progress = true;
+@@ -8968,6 +8974,7 @@ static struct hlsl_ir_node *fold_conditional_identities(struct hlsl_ctx *ctx,
+ {
+     struct hlsl_ir_node *c, *x, *y, *res_x, *res_y;
+     struct hlsl_ir_expr *expr, *ec;
++    unsigned int budget;
+ 
+     if (instr->type != HLSL_IR_EXPR)
+         return NULL;
+@@ -9018,8 +9025,10 @@ static struct hlsl_ir_node *fold_conditional_identities(struct hlsl_ctx *ctx,
+     if (ec && ec->op == HLSL_OP1_LOGIC_NOT)
+         return hlsl_add_conditional(ctx, block, ec->operands[0].node, y, x);
+ 
+-    res_x = evaluate_conditionals_recurse(ctx, block, c, true, x, &instr->loc);
+-    res_y = evaluate_conditionals_recurse(ctx, block, c, false, y, &instr->loc);
++    budget = 4096;
++    res_x = evaluate_conditionals_recurse(ctx, block, c, true, x, &instr->loc, &budget);
++    budget = 4096;
++    res_y = evaluate_conditionals_recurse(ctx, block, c, false, y, &instr->loc, &budget);
+     if (res_x || res_y)
+         return hlsl_add_conditional(ctx, block, c, res_x ? res_x : x, res_y ? res_y : y);
+ 
+@@ -11289,6 +11298,15 @@ static void sm4_generate_vsir_instr_dcl_semantic(struct hlsl_ctx *ctx, struct vs
+                         ? VSIR_OP_DCL_INPUT_PS_SGV : VSIR_OP_DCL_INPUT_SGV;
+                 break;
+ 
++            case VKD3D_SHADER_SV_CLIP_DISTANCE:
++            case VKD3D_SHADER_SV_CULL_DISTANCE:
++                /* SCDA: fxc declares clip/cull distance inputs of non-pixel stages with plain
++                 * dcl_input (the signature keeps the sysval). With dcl_input_siv, DXVK read the
++                 * wrong values in a geometry shader indexing its input vertices dynamically. */
++                opcode = (version->type == VKD3D_SHADER_TYPE_PIXEL)
++                        ? VSIR_OP_DCL_INPUT_PS_SIV : VSIR_OP_DCL_INPUT;
++                break;
++
+             default:
+                 if (version->type == VKD3D_SHADER_TYPE_PIXEL)
+                     opcode = VSIR_OP_DCL_INPUT_PS_SIV;
+diff --git a/libs/vkd3d-shader/tpf.c b/libs/vkd3d-shader/tpf.c
+index 003a663..6641c38 100644
+--- a/libs/vkd3d-shader/tpf.c
++++ b/libs/vkd3d-shader/tpf.c
+@@ -3109,6 +3109,8 @@ bool sm4_sysval_semantic_from_semantic_name(enum vkd3d_shader_sysval_semantic *s
+ 
+         {"sv_primitiveid",              false, VKD3D_SHADER_TYPE_GEOMETRY,  VKD3D_SHADER_SV_PRIMITIVE_ID},
+         {"sv_gsinstanceid",             false, VKD3D_SHADER_TYPE_GEOMETRY,  ~0u},
++        {"sv_clipdistance",             false, VKD3D_SHADER_TYPE_GEOMETRY,  VKD3D_SHADER_SV_CLIP_DISTANCE},
++        {"sv_culldistance",             false, VKD3D_SHADER_TYPE_GEOMETRY,  VKD3D_SHADER_SV_CULL_DISTANCE},
+ 
+         {"position",                    true,  VKD3D_SHADER_TYPE_GEOMETRY,  VKD3D_SHADER_SV_POSITION},
+         {"sv_position",                 true,  VKD3D_SHADER_TYPE_GEOMETRY,  VKD3D_SHADER_SV_POSITION},
+@@ -3116,6 +3118,8 @@ bool sm4_sysval_semantic_from_semantic_name(enum vkd3d_shader_sysval_semantic *s
+         {"sv_isfrontface",              true,  VKD3D_SHADER_TYPE_GEOMETRY,  VKD3D_SHADER_SV_IS_FRONT_FACE},
+         {"sv_rendertargetarrayindex",   true,  VKD3D_SHADER_TYPE_GEOMETRY,  VKD3D_SHADER_SV_RENDER_TARGET_ARRAY_INDEX},
+         {"sv_viewportarrayindex",       true,  VKD3D_SHADER_TYPE_GEOMETRY,  VKD3D_SHADER_SV_VIEWPORT_ARRAY_INDEX},
++        {"sv_clipdistance",             true,  VKD3D_SHADER_TYPE_GEOMETRY,  VKD3D_SHADER_SV_CLIP_DISTANCE},
++        {"sv_culldistance",             true,  VKD3D_SHADER_TYPE_GEOMETRY,  VKD3D_SHADER_SV_CULL_DISTANCE},
+ 
+         {"sv_outputcontrolpointid",     false, VKD3D_SHADER_TYPE_HULL,      ~0u},
+         {"sv_position",                 false, VKD3D_SHADER_TYPE_HULL,      ~0u},
+@@ -3132,6 +3136,8 @@ bool sm4_sysval_semantic_from_semantic_name(enum vkd3d_shader_sysval_semantic *s
+         {"sv_rendertargetarrayindex",   false, VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_RENDER_TARGET_ARRAY_INDEX},
+         {"sv_viewportarrayindex",       false, VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_VIEWPORT_ARRAY_INDEX},
+         {"sv_sampleindex",              false, VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_SAMPLE_INDEX},
++        {"sv_clipdistance",             false, VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_CLIP_DISTANCE},
++        {"sv_culldistance",             false, VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_CULL_DISTANCE},
+ 
+         {"color",                       true,  VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_TARGET},
+         {"depth",                       true,  VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_DEPTH},
+@@ -3147,6 +3153,8 @@ bool sm4_sysval_semantic_from_semantic_name(enum vkd3d_shader_sysval_semantic *s
+         {"sv_position",                 true,  VKD3D_SHADER_TYPE_VERTEX,    VKD3D_SHADER_SV_POSITION},
+         {"sv_rendertargetarrayindex",   true,  VKD3D_SHADER_TYPE_VERTEX,    VKD3D_SHADER_SV_RENDER_TARGET_ARRAY_INDEX},
+         {"sv_viewportarrayindex",       true,  VKD3D_SHADER_TYPE_VERTEX,    VKD3D_SHADER_SV_VIEWPORT_ARRAY_INDEX},
++        {"sv_clipdistance",             true,  VKD3D_SHADER_TYPE_VERTEX,    VKD3D_SHADER_SV_CLIP_DISTANCE},
++        {"sv_culldistance",             true,  VKD3D_SHADER_TYPE_VERTEX,    VKD3D_SHADER_SV_CULL_DISTANCE},
+     };
+     bool has_sv_prefix = !ascii_strncasecmp(semantic_name, "sv_", 3);
+ 
+@@ -3161,6 +3169,10 @@ bool sm4_sysval_semantic_from_semantic_name(enum vkd3d_shader_sysval_semantic *s
+             *sysval_semantic = VKD3D_SHADER_SV_RENDER_TARGET_ARRAY_INDEX;
+         else if (!ascii_strcasecmp(semantic_name, "sv_viewportarrayindex"))
+             *sysval_semantic = VKD3D_SHADER_SV_VIEWPORT_ARRAY_INDEX;
++        else if (!ascii_strcasecmp(semantic_name, "sv_clipdistance"))
++            *sysval_semantic = VKD3D_SHADER_SV_CLIP_DISTANCE;
++        else if (!ascii_strcasecmp(semantic_name, "sv_culldistance"))
++            *sysval_semantic = VKD3D_SHADER_SV_CULL_DISTANCE;
+         else if (has_sv_prefix)
+             return false;
+         else
