@@ -139,6 +139,14 @@ static std::string HostPath(const std::string& guest)
         rel = rel.substr(15);
     while (!rel.empty() && rel[0] == '\\')
         rel.erase(0, 1);
+    // [General] Language=Russian (#43): Sounds\Int\<file> -> Sounds\Rus\<file> when that file exists.
+    if (dir == g_gameDir && rel.size() > 11 && !_strnicmp(rel.c_str(), "Sounds\\Int\\", 11) && RussianVoice())
+    {
+        const std::string rus = dir + "\\Sounds\\Rus\\" + rel.substr(11);
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(std::filesystem::path(rus), ec))
+            return rus;
+    }
     return dir + "\\" + rel;
 }
 

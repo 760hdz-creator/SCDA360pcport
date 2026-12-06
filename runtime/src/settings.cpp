@@ -259,6 +259,38 @@ uint32_t GameLanguage()
     return id;
 }
 
+bool RussianVoice()
+{
+    static const bool on = []
+    {
+        std::string v;
+        if (const char* env = getenv("SCDA_LANGUAGE"))
+            v = env;
+        else
+            ForEachSetting(SettingsPath(), "general", [&](const std::string& key, const std::string& value)
+            {
+                if (key == "language")
+                    v = value;
+            });
+        for (auto& c : v)
+            c = char(tolower(uint8_t(c)));
+        if (v != "russian")
+            return false;
+        char exe[MAX_PATH] = {};
+        GetModuleFileNameA(nullptr, exe, MAX_PATH);
+        const auto dir = std::filesystem::path(exe).parent_path() / "game" / "Sounds" / "Rus";
+        std::error_code ec;
+        if (!std::filesystem::is_directory(dir, ec))
+        {
+            RuntimeLog("[settings] Language Russian: %s missing, using English voices\n", dir.string().c_str());
+            return false;
+        }
+        RuntimeLog("[settings] Language Russian: voices from %s (English text)\n", dir.string().c_str());
+        return true;
+    }();
+    return on;
+}
+
 bool SaveSetting(const std::filesystem::path& ini, const std::string& section, const std::string& key, const std::string& value)
 {
     std::vector<std::string> lines;

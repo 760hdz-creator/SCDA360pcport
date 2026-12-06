@@ -78,6 +78,11 @@ UpdateSettings LoadUpdateSettings(const std::filesystem::path& ini);
 // Applies on the next start. Env SCDA_LANGUAGE overrides (tests).
 uint32_t GameLanguage();
 const char* GameLanguageName(uint32_t id); // "English" .. ; nullptr if not one the disc can carry
+// [General] Language=Russian (GitLab #43): a fan voice-over, not a disc language. The title runs in
+// English (GameLanguage() = 1) and the file system reads game\Sounds\Rus\<file> in place of
+// game\Sounds\Int\<file> when that file exists (MAPS.LM4, STREAM.LS4 ported from the PC release).
+// False when game\Sounds\Rus is missing. Env SCDA_LANGUAGE overrides, like GameLanguage.
+bool RussianVoice();
 // Writes key=value into [section], replacing the key's line (any case) or adding it (and the
 // section). Other lines are kept as they are. Written to a temporary file, then renamed over.
 bool SaveSetting(const std::filesystem::path& ini, const std::string& section, const std::string& key, const std::string& value);
