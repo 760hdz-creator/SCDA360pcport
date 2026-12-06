@@ -37,6 +37,21 @@ This project is free, and it stays free. I work on it in my free time. If you'd 
 
 ---
 
+## Contents
+
+- [What is this?](#what-is-this)
+- [What's new](#whats-new)
+- [Screenshots](#screenshots)
+- [How far along is it?](#how-far-along-is-it)
+- [Reporting bugs](#reporting-bugs)
+- [Ideas](#ideas)
+- [Coming next](#coming-next)
+- [How to play](#how-to-play)
+- [Building it yourself](#building-it-yourself)
+- [What's in the repo](#whats-in-the-repo)
+- [Credits](#credits)
+- [Legal](#legal)
+
 ## What is this?
 
 The Xbox 360 version of *Splinter Cell: Double Agent* is the better of the two versions, but it only runs on a 360 or
@@ -51,6 +66,8 @@ How, in plain terms:
   - **System calls** (files, threads, saves, your profile) go to Windows.
   - **Graphics** go to Direct3D 11. The game's own shaders are converted to PC shaders on the fly.
   - **Sound** (the Xbox 360's XMA format) is decoded with FFmpeg and played through XAudio2.
+
+<a id="whats-new"></a>
 
 ## What's new
 
@@ -283,6 +300,8 @@ tools\test_runtime.bat
 ```
 
 `STATE.md` has the detailed build notes, debug switches and current findings.
+
+<a id="whats-in-the-repo"></a>
 
 ## What's in the repo
 
