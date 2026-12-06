@@ -142,7 +142,7 @@ std::vector<Achievement> g_table;
 std::vector<uint8_t> g_xdbf; // host copy: the image reloads on relaunch
 std::deque<Achievement> g_toasts;
 
-std::string StorePath() { return g_profileDir + "\\achievements.txt"; }
+std::string StorePath() { return g_profileDir + "/achievements.txt"; } // "/" for Windows and Linux
 
 // Under g_mutex. The image is loaded (and the XEX header copied) before any guest code runs.
 void LoadLocked()

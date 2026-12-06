@@ -193,7 +193,7 @@ static std::mutex g_profileMutex;
 static std::string SettingPath(uint32_t id)
 {
     char name[16];
-    snprintf(name, sizeof(name), "\\%08X.bin", id);
+    snprintf(name, sizeof(name), "/%08X.bin", id); // "/" for Windows and Linux alike (fopen, not the compat layer)
     return g_profileDir + name;
 }
 
