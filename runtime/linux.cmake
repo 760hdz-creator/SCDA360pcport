@@ -38,6 +38,7 @@ set(SCDA_LINUX_SOURCES
     src/imports_stubs.cpp
     src/audio.cpp
     src/input.cpp
+    src/pad.cpp
     src/keybinds.cpp
     src/fov.cpp
     src/timeline.cpp
@@ -65,5 +66,5 @@ target_link_directories(scda PRIVATE "${SCDA_LINUX_DEPS}/lib/x86_64-linux-gnu")
 target_link_libraries(scda PRIVATE scda_ppc scda_xma vkd3d-shader dxvk_d3d11 dxvk_dxgi SDL3 pthread dl)
 set_target_properties(scda PROPERTIES BUILD_RPATH "${SCDA_LINUX_DEPS}/lib;${SCDA_LINUX_DEPS}/lib/x86_64-linux-gnu")
 target_compile_definitions(scda PRIVATE SCDA_EXPECTED_IMAGE_SHA256="${SCDA_EXPECTED_IMAGE_SHA256}"
-    FMT_HEADER_ONLY SCDA_VERSION="${PROJECT_VERSION}" SCDA_UPDATE_REPO="${SCDA_UPDATE_REPO}"
+    FMT_HEADER_ONLY SCDA_HAVE_SDL3 SCDA_VERSION="${PROJECT_VERSION}" SCDA_UPDATE_REPO="${SCDA_UPDATE_REPO}"
     SCDA_UPDATE_FORGE_REPO="${SCDA_UPDATE_FORGE_REPO}")

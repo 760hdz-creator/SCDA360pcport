@@ -1,4 +1,5 @@
-// Host controller behind guest pad 0 (pad.h): XInput pad 0, else the first SDL3 gamepad.
+// Host controller behind guest pad 0 (pad.h): XInput pad 0, else the first SDL3 gamepad (Linux:
+// SDL3 only).
 #include <algorithm>
 #include <mutex>
 #include <pad.h>
@@ -47,7 +48,9 @@ SDL_Gamepad* SdlPad()
     if (!g_sdl)
         return nullptr;
     SDL_UpdateGamepads();
+#ifdef _WIN32
     SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST); // nothing reads SDL's queue
+#endif // Linux: the SDL window thread reads it (sdl_window.inc)
     if (g_pad && !SDL_GamepadConnected(g_pad))
     {
         RuntimeLog("[input] SDL gamepad disconnected\n");
@@ -105,6 +108,7 @@ bool PadGetState(XINPUT_GAMEPAD& g, PadKind* kind)
     g = XINPUT_GAMEPAD{};
     if (kind)
         *kind = PadKind::None;
+#ifdef _WIN32
     XINPUT_STATE x{};
     if (XInputGetState(0, &x) == ERROR_SUCCESS)
     {
@@ -113,6 +117,7 @@ bool PadGetState(XINPUT_GAMEPAD& g, PadKind* kind)
             *kind = PadKind::Xbox;
         return true;
     }
+#endif
 #ifdef SCDA_HAVE_SDL3
     std::lock_guard lock(g_mutex);
     if (SDL_Gamepad* pad = SdlPad())
@@ -137,8 +142,10 @@ bool PadGetState(XINPUT_GAMEPAD& g, PadKind* kind)
 
 void PadSetVibration(uint16_t low, uint16_t high)
 {
+#ifdef _WIN32
     XINPUT_VIBRATION v{ low, high };
     XInputSetState(0, &v);
+#endif
     std::lock_guard lock(g_mutex);
     g_low = low;
     g_high = high;

@@ -1,12 +1,15 @@
 // XAudio render driver HLE. The game registers a client callback that the audio hardware calls
 // each time it consumes a frame (256 samples, 48 kHz: ~5.33 ms). The pump calls it on its own
 // guest context so the game's mixer keeps running. Submitted frames are downmixed to stereo and
-// queued on an XAudio2 source voice (none when headless or no device: frames are dropped).
+// queued on an XAudio2 source voice, on Linux an SDL3 audio stream (none when headless or no
+// device: frames are dropped).
 // shortcut: QPC paces the pump, not the device; drift costs a dropped or late frame now and then.
 // SCDA_DUMP_AUDIO=<file.wav> writes every submitted frame (6 channels, float) for checks.
 #include <platform/win32_compat.h>
 #ifdef _WIN32
 #include <xaudio2.h>
+#else
+#include <SDL3/SDL.h>
 #endif
 #include <atomic>
 #include <cstdio>
@@ -120,7 +123,7 @@ bool g_outTried;
 IXAudio2* g_xaudio;
 IXAudio2SourceVoice* g_voice;
 #else
-void* g_voice; // shortcut: no host audio output on Linux yet
+SDL_AudioStream* g_voice; // Linux: SDL3 stream on the default playback device
 #endif
 float g_ring[kRing][kFrameSamples * 2];
 int g_ringNext;
@@ -139,7 +142,18 @@ void OpenOutput()
     if (getenv("SCDA_HEADLESS") || getenv("SCDA_NO_AUDIO"))
         return;
 #ifndef _WIN32
-    RuntimeLog("[audio] no host output on Linux yet: silent\n");
+    const SDL_AudioSpec spec{ SDL_AUDIO_F32, 2, 48000 };
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO) ||
+        !(g_voice = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr)) ||
+        !SDL_ResumeAudioStreamDevice(g_voice))
+    {
+        RuntimeLog("[audio] no host output device (%s): silent\n", SDL_GetError());
+        if (g_voice)
+            SDL_DestroyAudioStream(g_voice);
+        g_voice = nullptr;
+        return;
+    }
+    RuntimeLog("[audio] SDL3 output 48000 Hz stereo (%s)\n", SDL_GetCurrentAudioDriver());
 #else
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     IXAudio2MasteringVoice* master;
@@ -202,6 +216,10 @@ SCDA_IMPORT(XAudioSubmitRenderDriverFrame)
             g_voice->SubmitSourceBuffer(&buffer);
             g_ringNext = (g_ringNext + 1) % kRing;
         }
+#else
+        // Same cap as XAudio2's queued buffers: frames past it are dropped (the pump runs on QPC).
+        if (g_voice && SDL_GetAudioStreamQueued(g_voice) < int(kMaxQueued * sizeof(g_ring[0])))
+            SDL_PutAudioStreamData(g_voice, stereo, int(sizeof(g_ring[0])));
 #endif
     }
     ctx.r3.u64 = 0;

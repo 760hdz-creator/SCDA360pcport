@@ -1,7 +1,6 @@
 // Linux build, step 2 (headless boot, docs/linux_plan.md): entry points of the parts not ported
 // yet. Each one is replaced by the real Linux implementation as that part lands:
 //   window + keyboard   -> SDL3 host window (HostWindowStart, HostWindowFocused, GetAsyncKeyState)
-//   gamepad             -> pad.cpp on SDL3 (PadGetState, PadSetVibration)
 //   button prompts      -> prompts.cpp without GDI+ (Prompt*)
 //   profiler / watch    -> profiler.cpp (Windows thread sampling; may stay Windows-only)
 #ifndef _WIN32
@@ -10,16 +9,6 @@
 #include <pad.h>
 #include <prompts.h>
 #include <runtime.h>
-
-bool PadGetState(XINPUT_GAMEPAD& g, PadKind* kind)
-{
-    g = {};
-    if (kind)
-        *kind = PadKind::None;
-    return false;
-}
-
-void PadSetVibration(uint16_t, uint16_t) {}
 
 void PromptNoteInput(PadKind, bool, bool) {}
 PromptStyle CurrentPromptStyle() { return PromptStyle::Xbox; }
