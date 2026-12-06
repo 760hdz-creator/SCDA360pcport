@@ -273,11 +273,21 @@ std::pair<uint32_t, uint32_t> ShaderConstantRange(const ShaderBlob& blob)
     return it->second;
 }
 
+#ifndef _WIN32
+std::filesystem::path LinuxDataDir(); // platform/win32_compat.cpp
+#endif
+
 std::filesystem::path DefaultShaderCacheDir()
 {
+#ifndef _WIN32
+    // Linux: $LOCALAPPDATA (test scripts), else $XDG_DATA_HOME, else ~/.local/share (was the
+    // current directory when LOCALAPPDATA was unset).
+    return LinuxDataDir() / "SCDARecomp" / "shadercache";
+#else
     if (const char* base = getenv("LOCALAPPDATA"))
         return std::filesystem::path(base) / "SCDARecomp" / "shadercache";
     return "shadercache";
+#endif
 }
 
 uint32_t ShaderCompilerCompileCount()

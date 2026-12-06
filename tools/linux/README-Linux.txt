@@ -11,7 +11,7 @@ Xbox 360 game (disc image, or the files of the disc in a folder). No game files 
        ./scda.sh
 
 F1 opens the settings menu. Settings, saves and the shader cache are in
-$XDG_DATA_HOME/SCDARecomp (default ~/.local/share/SCDARecomp). The log is scda.log next to scda.
+$XDG_DATA_HOME/SCDARecomp (default ~/.local/share/SCDARecomp). The logs (scda.log, DXVK scda_d3d11.log/scda_dxgi.log) are next to scda.
 
 Included libraries (lib/, each under its own license in licenses/): SDL3 (zlib),
 DXVK native (zlib), vkd3d-shader (LGPL-2.1, source: https://gitlab.winehq.org/wine/vkd3d plus
