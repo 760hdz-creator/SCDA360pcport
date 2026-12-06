@@ -1,4 +1,12 @@
+#ifdef _WIN32
 #include <windows.h>
+#include <xinput.h>
+#else
+#include <platform/win32_compat.h>
+#include <SDL3/SDL.h>
+#include <time.h>
+#include <unistd.h>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -7,11 +15,14 @@
 #include <string>
 #include <thread>
 #include <vector>
-#include <xinput.h>
 #include <settings.h>
 #include <imgui.h>
 #include <backends/imgui_impl_dx11.h>
+#ifdef _WIN32
 #include <backends/imgui_impl_win32.h>
+#else
+#include <backends/imgui_impl_sdl3.h>
+#endif
 #include <gpu/d3d11_renderer.h>
 #include <gpu/frame_queue.h>
 #include <input.h>
@@ -27,10 +38,13 @@
 #include "updater.h"
 #include "steam_shortcut.h"
 
+#ifdef _WIN32
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+#endif
 
 namespace {
 
+#ifdef _WIN32
 struct Message
 {
     HWND hwnd;
@@ -38,6 +52,9 @@ struct Message
     WPARAM wp;
     LPARAM lp;
 };
+#else
+using Message = SDL_Event; // Linux: the SDL window thread's events
+#endif
 
 std::atomic<bool> g_open;
 std::mutex g_queueMutex;
@@ -58,6 +75,19 @@ constexpr double kToastSeconds = 8.0;
 bool g_toastStarted;
 std::chrono::steady_clock::time_point g_toastSince;
 bool g_padCombo;   // L3+R3 held at the last poll
+
+// To the window thread (it owns the toggle): a window message, on Linux an SDL user event.
+void PostOverlayMessage(UINT msg)
+{
+#ifdef _WIN32
+    PostMessageW(g_hwnd, msg, 0, 0);
+#else
+    SDL_Event e{};
+    e.type = SDL_EVENT_USER;
+    e.user.code = int32_t(msg);
+    SDL_PushEvent(&e);
+#endif
+}
 WORD g_padButtons;  // pad 0 buttons at the last poll
 bool g_padConnected;        // pad 0 present at the last poll
 XINPUT_GAMEPAD g_padState;  // pad 0 at the last poll: the menu's gamepad navigation
@@ -152,13 +182,25 @@ void Hint(const char* text)
     }
 }
 
+// Displays connected (SDL's list on Linux).
+int MonitorCount()
+{
+#ifdef _WIN32
+    return GetSystemMetrics(SM_CMONITORS);
+#else
+    int count = 0;
+    SDL_free(SDL_GetDisplays(&count));
+    return count;
+#endif
+}
+
 void DisplayTab(DisplaySettings& s)
 {
     int mode = s.mode;
     if (ImGui::Combo("Window mode", &mode, kModeNames, 3))
         s.mode = DisplaySettings::Mode(mode);
     Hint("Applies the next time the game starts.");
-    const int monitors = std::clamp(GetSystemMetrics(SM_CMONITORS), 1, 8);
+    const int monitors = std::clamp(MonitorCount(), 1, 8);
     int monitor = std::min(int(s.monitor), monitors - 1);
     if (monitors > 1 && ImGui::SliderInt("Display", &monitor, 0, monitors - 1, monitor == 0 ? "%d (primary)" : "%d"))
         s.monitor = uint32_t(monitor);
@@ -311,13 +353,21 @@ void PerformanceOverlay()
     static ULONGLONG lastTick, lastCpu;
     if (const ULONGLONG now = GetTickCount64(); now - lastTick >= 1000)
     {
+#ifdef _WIN32
         FILETIME c, e, k, u;
         GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
         const ULONGLONG used = (ULONGLONG(k.dwHighDateTime) << 32 | k.dwLowDateTime) + (ULONGLONG(u.dwHighDateTime) << 32 | u.dwLowDateTime);
         SYSTEM_INFO si;
         GetSystemInfo(&si);
+        const double cpus = si.dwNumberOfProcessors;
+#else
+        timespec t{};
+        clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
+        const ULONGLONG used = ULONGLONG(t.tv_sec) * 10000000ull + ULONGLONG(t.tv_nsec) / 100; // 100 ns units
+        const double cpus = double(std::max(1L, sysconf(_SC_NPROCESSORS_ONLN)));
+#endif
         if (lastTick)
-            cpu = 100.0 * double(used - lastCpu) / (double(now - lastTick) * 10000.0 * si.dwNumberOfProcessors);
+            cpu = 100.0 * double(used - lastCpu) / (double(now - lastTick) * 10000.0 * cpus);
         lastTick = now;
         lastCpu = used;
     }
@@ -860,9 +910,9 @@ void PollPadCombo()
     constexpr WORD combo = XINPUT_GAMEPAD_LEFT_THUMB | XINPUT_GAMEPAD_RIGHT_THUMB;
     const bool held = (buttons & combo) == combo;
     if (held && !g_padCombo)
-        PostMessageW(g_hwnd, kOverlayToggleMessage, 0, 0);
+        PostOverlayMessage(kOverlayToggleMessage);
     else if (open && g_padArmed && (pressed & (XINPUT_GAMEPAD_START | XINPUT_GAMEPAD_BACK)))
-        PostMessageW(g_hwnd, kOverlayToggleMessage, 0, 0);
+        PostOverlayMessage(kOverlayToggleMessage);
     else if (open && g_padArmed && (pressed & (XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER)))
         g_tabStep = (pressed & XINPUT_GAMEPAD_LEFT_SHOULDER) ? -1 : 1;
     g_padCombo = held;
@@ -947,7 +997,12 @@ void InitImGui()
     const float scale = std::clamp(float(g_renderer->Height()) / 576.0f, 1.0f, 3.5f);
     style.ScaleAllSizes(scale);
     io.FontGlobalScale = scale;
+#ifdef _WIN32
     ImGui_ImplWin32_Init(g_hwnd);
+#else
+    ImGui_ImplSDL3_InitForD3D(reinterpret_cast<SDL_Window*>(g_hwnd)); // DX11 through DXVK
+    ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0); // FeedImGuiGamepad feeds pad 0
+#endif
     g_imgui = true;
 }
 
@@ -967,7 +1022,11 @@ void Draw()
         queue.swap(g_queue);
     }
     for (const Message& m : queue)
+#ifdef _WIN32
         ImGui_ImplWin32_WndProcHandler(m.hwnd, m.msg, m.wp, m.lp);
+#else
+        ImGui_ImplSDL3_ProcessEvent(&m);
+#endif
     const bool open = g_open;
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags = open ? io.ConfigFlags & ~ImGuiConfigFlags_NoMouse : io.ConfigFlags | ImGuiConfigFlags_NoMouse;
@@ -977,7 +1036,11 @@ void Draw()
     // While a key is being bound, Enter/Space/arrows must not also press menu buttons.
     io.ConfigFlags = g_capture.action >= 0 ? io.ConfigFlags & ~ImGuiConfigFlags_NavEnableKeyboard : io.ConfigFlags | ImGuiConfigFlags_NavEnableKeyboard;
     ImGui_ImplDX11_NewFrame();
+#ifdef _WIN32
     ImGui_ImplWin32_NewFrame();
+#else
+    ImGui_ImplSDL3_NewFrame();
+#endif
     FeedImGuiGamepad(io);
     ImGui::NewFrame();
     // [Update] AutoInstall=1: the startup check found a newer release with an installer.
@@ -1052,9 +1115,10 @@ bool OverlayCapturingKey() { return g_capturing; }
 void OverlayRequestOpen()
 {
     if (g_hwnd && !g_open)
-        PostMessageW(g_hwnd, kOverlayOpenMessage, 0, 0);
+        PostOverlayMessage(kOverlayOpenMessage);
 }
 
+#ifdef _WIN32
 bool OverlayWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (!g_open)
@@ -1089,3 +1153,32 @@ bool OverlayWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
     return false;
 }
+#else
+bool OverlaySdlEvent(const void* sdlEvent)
+{
+    if (!g_open)
+        return false;
+    const SDL_Event& e = *static_cast<const SDL_Event*>(sdlEvent);
+    switch (e.type)
+    {
+    case SDL_EVENT_MOUSE_MOTION:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+    case SDL_EVENT_MOUSE_WHEEL:
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+    case SDL_EVENT_TEXT_INPUT:
+    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+    {
+        std::lock_guard lock(g_queueMutex);
+        g_queue.push_back(e);
+        // Focus changes still reach the window code (key state reset, mouse mode).
+        return e.type != SDL_EVENT_WINDOW_FOCUS_GAINED && e.type != SDL_EVENT_WINDOW_FOCUS_LOST;
+    }
+    default:
+        return false;
+    }
+}
+#endif

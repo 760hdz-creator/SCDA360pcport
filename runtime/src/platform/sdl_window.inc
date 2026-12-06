@@ -152,6 +152,21 @@ static void WindowThread(DisplaySettings s)
     SDL_Event e;
     while (SDL_WaitEvent(&e))
     {
+        // F1 or L3+R3 (SDL_EVENT_USER kOverlayToggleMessage) opens and closes the Extra Settings menu
+        // (Esc closes it too); while it is open the mouse is free and input events go to the menu.
+        const bool f1 = e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && (e.key.scancode == SDL_SCANCODE_F1 ||
+            (e.key.scancode == SDL_SCANCODE_ESCAPE && OverlayOpen() && !OverlayCapturingKey()));
+        const bool user = e.type == SDL_EVENT_USER && (e.user.code == int32_t(kOverlayToggleMessage) ||
+            (e.user.code == int32_t(kOverlayOpenMessage) && !OverlayOpen()));
+        if (f1 || user)
+        {
+            const bool open = OverlayToggle();
+            if (mouseLook)
+                SDL_SetWindowRelativeMouseMode(window, !open && g_focused);
+            continue;
+        }
+        if (OverlaySdlEvent(&e))
+            continue;
         switch (e.type)
         {
         case SDL_EVENT_QUIT:
@@ -168,7 +183,7 @@ static void WindowThread(DisplaySettings s)
             break;
         case SDL_EVENT_WINDOW_FOCUS_GAINED:
             g_focused = true;
-            if (mouseLook)
+            if (mouseLook && !OverlayOpen())
                 SDL_SetWindowRelativeMouseMode(window, true);
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:

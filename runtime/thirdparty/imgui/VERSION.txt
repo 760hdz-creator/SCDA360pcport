@@ -1,1 +1,2 @@
 Dear ImGui v1.91.9 (97428e8ac99e339ce05eee531cf55b77b29ea709), https://github.com/ocornut/imgui, MIT. Unmodified.
+backends/imgui_impl_sdl3.* from the same tag (Linux F1 menu).

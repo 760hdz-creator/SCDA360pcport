@@ -17,9 +17,7 @@
 #include <gpu/shader_compiler.h>
 #include <host_window.h>
 #include <input.h>
-#ifdef _WIN32
 #include <overlay.h>
-#endif
 #include <runtime.h>
 
 
@@ -237,9 +235,7 @@ static void RenderThread(DisplaySettings s)
     }
     RuntimeLog("[window] frame rate cap %u fps (vsync %d, guest vblank %u Hz, host limit %u)\n", s.frameRate, s.vsync ? 1 : 0,
                s.frameRate > 30 ? s.frameRate * 4 : 60, s.frameRate > 30 ? s.frameRate : 0);
-#ifdef _WIN32
     OverlayAttach(renderer, hwnd, s);
-#endif
     Frame frame;
     DWORD lastTitle = 0;
     for (;;)
