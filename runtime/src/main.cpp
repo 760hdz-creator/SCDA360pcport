@@ -34,6 +34,7 @@
 #include <interrupts.h>
 #include <launch.h>
 #include <runtime.h>
+#include <prompts.h>
 #include <thread_context.h>
 #include <keybinds.h>
 #include <title.h>
@@ -476,6 +477,8 @@ int main(int argc, char** argv)
     if (getenv("SCDA_ALLOW_PTRACE"))
         prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);
 #endif
+    if (const char* sheet = getenv("SCDA_PROMPT_SHEET"))
+        return PromptWriteSheet(sheet) ? 0 : 1;
 
     if (!InitMemory())
     {

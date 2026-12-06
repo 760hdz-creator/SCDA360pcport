@@ -1,7 +1,6 @@
 // Linux build, step 2 (headless boot, docs/linux_plan.md): entry points of the parts not ported
 // yet. Each one is replaced by the real Linux implementation as that part lands:
 //   window + keyboard   -> SDL3 host window (HostWindowStart, HostWindowFocused, GetAsyncKeyState)
-//   button prompts      -> prompts.cpp without GDI+ (Prompt*)
 //   updater, Steam shortcut -> off (stubs); D3DCompile for ImGui -> vkd3d-shader
 //   profiler / watch    -> profiler.cpp (Windows thread sampling; may stay Windows-only)
 #ifndef _WIN32
@@ -18,13 +17,6 @@
 #include <prompts.h>
 #include <runtime.h>
 
-void PromptNoteInput(PadKind, bool, bool) {}
-PromptStyle CurrentPromptStyle() { return PromptStyle::Xbox; }
-bool PromptPatchContinueBmp(std::vector<uint8_t>&, PromptStyle) { return false; }
-bool PromptPatchConsoleDialog(std::vector<uint8_t>&, const char*, const char*) { return false; }
-int PromptIconIndex(uint64_t, uint32_t, uint32_t) { return -1; }
-const char* PromptIconName(int) { return ""; }
-bool PromptRedraw(int, PromptStyle, std::vector<uint32_t>&, uint32_t, uint32_t) { return false; }
 
 void ProfilerStart() {}
 // Updater: off on Linux for now (shortcut: no libcurl client yet; the F1 Update tab shows Idle).

@@ -48,6 +48,8 @@ set(SCDA_LINUX_SOURCES
     src/gpu/xenos/translate.cpp
     src/host_window.cpp
     src/overlay.cpp
+    src/prompts.cpp
+    src/platform/gdiplus_lite.cpp
     src/gpu/d3d11_renderer.cpp
     src/audio_trace.cpp
     src/idle_sleep.cpp

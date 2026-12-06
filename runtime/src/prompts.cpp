@@ -1,18 +1,28 @@
 // In-game button prompts for the device in use (prompts.h). Icons are drawn with GDI+ at 4x and
 // box-filtered down; the art is ours (shapes and text), nothing is taken from the game or Sony.
+// Linux: the same code on platform/gdiplus_lite.h (GDI+ subset, stb_truetype text).
+#ifdef _WIN32
 #include <windows.h>
 #include <objidl.h> // GDI+ needs IStream/PROPID (WIN32_LEAN_AND_MEAN drops them)
+#else
+#include <platform/win32_compat.h>
+#endif
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <string>
+#ifdef _WIN32
 namespace Gdiplus
 {
 using std::max;
 using std::min;
 }
 #include <gdiplus.h>
+#else
+#include <platform/gdiplus_lite.h>
+#endif
 #include <keybinds.h>
 #include <prompts.h>
 #include <settings.h>
@@ -536,9 +546,11 @@ void StartGdiplus()
     static std::once_flag once;
     std::call_once(once, []
     {
+#ifdef _WIN32
         GdiplusStartupInput input;
         ULONG_PTR token;
         GdiplusStartup(&token, &input, nullptr); // kept for the process
+#endif
     });
 }
 
@@ -742,5 +754,37 @@ bool PromptPatchConsoleDialog(std::vector<uint8_t>& file, const char* lang, cons
                 file[size_t(p) * kPlane + size_t(y) * kW + x] = uint8_t((a * peak[p] + 127) / 255);
         }
     bmp.UnlockBits(&data);
+    return true;
+}
+
+bool PromptWriteSheet(const char* path)
+{
+    constexpr uint32_t kCell = 64;
+    const int count = int(std::size(kIcons));
+    const PromptStyle styles[] = { PromptStyle::PS4, PromptStyle::PS5, PromptStyle::Keyboard };
+    const uint32_t w = kCell * uint32_t(count), h = kCell * 3;
+    std::vector<uint8_t> rgb(size_t(w) * h * 3, 0x80);
+    for (int s = 0; s < 3; s++)
+        for (int i = 0; i < count; i++)
+        {
+            const uint32_t size = kIcons[i].width == kIcons[i].height ? kIcons[i].width : kCell;
+            std::vector<uint32_t> texels(size_t(size) * size, 0);
+            if (size > kCell || !PromptRedraw(i, styles[s], texels, size, size))
+                continue;
+            for (uint32_t y = 0; y < size; y++)
+                for (uint32_t x = 0; x < size; x++)
+                {
+                    const uint32_t p = texels[size_t(y) * size + x], a = p >> 24; // ABGR (R in the low byte)
+                    uint8_t* d = &rgb[((size_t(s) * kCell + y) * w + size_t(i) * kCell + x) * 3];
+                    for (int k = 0; k < 3; k++)
+                        d[k] = uint8_t((((p >> (8 * k)) & 0xFF) * a + d[k] * (255 - a) + 127) / 255);
+                }
+        }
+    FILE* f = fopen(path, "wb");
+    if (!f)
+        return false;
+    fprintf(f, "P6\n%u %u\n255\n", w, h);
+    fwrite(rgb.data(), 1, rgb.size(), f);
+    fclose(f);
     return true;
 }
