@@ -55,7 +55,9 @@ float4 TexSwizzle(float4 v, uint t)
     float4 o;
     [unroll] for (uint i = 0; i < 4; i++)
     {
-        const uint c = (s >> (i * 3)) & 7;
+        // Not const: vkd3d-shader 1.19 evaluates a const local of an [unroll] loop body once for all
+        // iterations (every channel took X: resolve copies grayscale, Okhotsk_02 on Linux).
+        uint c = (s >> (i * 3)) & 7;
         o[i] = c < 4 ? v[c] : c == 5 ? 1.0 : 0.0;
     }
     return o;

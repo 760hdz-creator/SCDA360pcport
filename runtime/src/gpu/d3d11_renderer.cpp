@@ -333,7 +333,9 @@ void main(point V v[1], inout TriangleStream<V> s)
     const uint gen = misc.w;
     [unroll] for (int i = 0; i < 4; i++)
     {
-        const float2 c = float2(i & 1, i >> 1); // (0,0) top left .. (1,1) bottom right
+        // Not const: vkd3d-shader 1.19 evaluates a const local of an [unroll] loop body once for all
+        // iterations (every corner at (0,0): zero-area sprites, Okhotsk_02 snow missing on Linux).
+        float2 c = float2(i & 1, i >> 1); // (0,0) top left .. (1,1) bottom right
         V o = v[0];
         o.pos.xy += float2(c.x * 2.0 - 1.0, 1.0 - c.y * 2.0) * h;
         [unroll] for (uint k = 0; k < 16; k++)
