@@ -259,7 +259,7 @@ uint32_t GameLanguage()
     return id;
 }
 
-bool RussianVoice()
+bool RussianLanguage()
 {
     static const bool on = []
     {
@@ -274,7 +274,16 @@ bool RussianVoice()
             });
         for (auto& c : v)
             c = char(tolower(uint8_t(c)));
-        if (v != "russian")
+        return v == "russian";
+    }();
+    return on;
+}
+
+bool RussianVoice()
+{
+    static const bool on = []
+    {
+        if (!RussianLanguage())
             return false;
         char exe[MAX_PATH] = {};
         GetModuleFileNameA(nullptr, exe, MAX_PATH);
@@ -285,7 +294,7 @@ bool RussianVoice()
             RuntimeLog("[settings] Language Russian: %s missing, using English voices\n", dir.string().c_str());
             return false;
         }
-        RuntimeLog("[settings] Language Russian: voices from %s (English text)\n", dir.string().c_str());
+        RuntimeLog("[settings] Language Russian: voices from %s\n", dir.string().c_str());
         return true;
     }();
     return on;

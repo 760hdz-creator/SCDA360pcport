@@ -199,16 +199,16 @@ void GameTab(DisplaySettings& s)
     ImGui::Checkbox("Clean goggles", &s.cleanGoggles);
     Hint("Night, thermal and EMF vision without the scanlines and noise.");
     // [General] Language (X_LANGUAGE id), saved at once, read at startup (GameLanguage).
-    // Russian (#43): fan voice-over in game\Sounds\Rus with English text, not an X_LANGUAGE id.
+    // Russian (#43): not an X_LANGUAGE id; fan text (game\Localization\RUS) and voices (game\Sounds\Rus).
     static const uint32_t ids[] = { 1, 4, 3, 6, 5 };
     const char* const languages[] = { "English", "French", "German", "Italian", "Spanish", "Russian" };
     static int language =
-        RussianVoice() ? 5 : int(std::find(std::begin(ids), std::end(ids), GameLanguage()) - std::begin(ids)) % 5;
+        RussianLanguage() ? 5 : int(std::find(std::begin(ids), std::end(ids), GameLanguage()) - std::begin(ids)) % 5;
     if (ImGui::Combo("Language", &language, languages, 6))
         SaveSetting(SettingsPath(), "General", "Language", languages[language]);
     Hint("Menu, subtitle and voice language. Applies the next time the game starts. "
          "Your disc must include the language (US/European discs: English, French, German, Spanish, Italian). "
-         "Russian: English text, voices from game\\Sounds\\Rus (MAPS.LM4 and STREAM.LS4, added by you).");
+         "Russian: text from game\\Localization\\RUS, voices from game\\Sounds\\Rus (both added by you).");
 }
 
 void Preset(DisplaySettings& s, int level)

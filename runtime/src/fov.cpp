@@ -155,6 +155,108 @@ void FovSeeObject(uint32_t obj)
 
 void FovTick()
 {
+    // SCDA_DUMP_OBJECTS=<class>[,<class>..] (#43 font RE): at tick SCDA_DUMP_OBJECTS_AT (default 600),
+    // logs every live object of those classes (address, name, outer) and its first 0x100 bytes.
+    if (static const char* dumpObjects = getenv("SCDA_DUMP_OBJECTS"); dumpObjects)
+    {
+        static int ticks = 0;
+        static const int at = getenv("SCDA_DUMP_OBJECTS_AT") ? atoi(getenv("SCDA_DUMP_OBJECTS_AT")) : 600;
+        if (++ticks == at)
+        {
+            // SCDA_DUMP_MEM=<hex addr>:<hex len>[,..] at the same tick.
+            for (const char* m = getenv("SCDA_DUMP_MEM"); m && *m;)
+            {
+                char* end;
+                const uint32_t addr = uint32_t(strtoul(m, &end, 16));
+                const uint32_t len = *end == ':' ? uint32_t(strtoul(end + 1, &end, 16)) : 0x100;
+                if (len >= 0x1000 && GuestRangeReadable(g_base + addr, len)) // big: raw file mem_<addr>.bin
+                {
+                    char name[32];
+                    snprintf(name, sizeof(name), "mem_%08X.bin", addr);
+                    if (FILE* f = fopen(name, "wb"))
+                        fwrite(g_base + addr, 1, len, f), fclose(f);
+                    m = *end == ',' ? end + 1 : end;
+                    continue;
+                }
+                for (uint32_t off = 0; off < len && GuestRangeReadable(g_base + addr + off, 16); off += 16)
+                    RuntimeLog("[mem] %08X %08X %08X %08X %08X\n", addr + off, GuestLoad32(addr + off), GuestLoad32(addr + off + 4),
+                        GuestLoad32(addr + off + 8), GuestLoad32(addr + off + 12));
+                m = *end == ',' ? end + 1 : end;
+            }
+            // SCDA_FIND_BYTES=<hex>: every guest address (readable 64 KB pages) holding that byte string.
+            // SCDA_FIND_U32=<hex value>:<hex mask>: aligned big-endian dwords with (v & mask) == value.
+            if (const char* fu = getenv("SCDA_FIND_U32"))
+            {
+                char* end;
+                const uint32_t value = uint32_t(strtoul(fu, &end, 16)), mask = *end == ':' ? uint32_t(strtoul(end + 1, nullptr, 16)) : ~0u;
+                int hits = 0;
+                const int maxHits = getenv("SCDA_FIND_MAX") ? atoi(getenv("SCDA_FIND_MAX")) : 64;
+                for (uint64_t page = 0x40000000; page < 0x100000000ull && hits < maxHits; page += 0x10000)
+                    if (GuestRangeReadable(g_base + page, 0x10000))
+                        for (uint32_t i = 0; i < 0x10000 && hits < maxHits; i += 4)
+                            if ((GuestLoad32(uint32_t(page + i)) & mask) == value)
+                                RuntimeLog("[find32] %08llX = %08X\n", (unsigned long long)(page + i), GuestLoad32(uint32_t(page + i))), hits++;
+            }
+            if (const char* hex = getenv("SCDA_FIND_BYTES"))
+            {
+                std::string pat;
+                for (const char* h = hex; h[0] && h[1]; h += 2)
+                    pat += char(strtoul(std::string(h, 2).c_str(), nullptr, 16));
+                int hits = 0;
+                for (uint64_t page = 0x40000000; page < 0x100000000ull && hits < 64; page += 0x10000)
+                {
+                    if (!GuestRangeReadable(g_base + page, 0x10000))
+                        continue;
+                    const char* p = (const char*)(g_base + page);
+                    for (size_t i = 0; i + pat.size() <= 0x10000; i++)
+                        if (p[i] == pat[0] && !memcmp(p + i, pat.data(), pat.size()))
+                        {
+                            RuntimeLog("[find] %08llX\n", (unsigned long long)(page + i));
+                            if (++hits >= 64)
+                                break;
+                        }
+                }
+            }
+            const std::string list = std::string(",") + dumpObjects + ",";
+            const uint32_t data = GuestLoad32(0x82E1F994), num = GuestLoad32(0x82E1F998);
+            if (data && num < 4000000 && GuestRangeReadable(g_base + data, size_t(num) * 4))
+                for (uint32_t i = 0; i < num; i++)
+                {
+                    const uint32_t o = GuestLoad32(data + i * 4);
+                    if (!o || !GuestRangeReadable(g_base + o, 0x100))
+                        continue;
+                    const std::string cls = ClassName(o);
+                    if (list.find("," + cls + ",") == std::string::npos)
+                        continue;
+                    RuntimeLog("[objects] %s %s @%08X\n", cls.c_str(), NameOf(o).c_str(), o);
+                    for (uint32_t off = 0; off < 0x100; off += 16)
+                    {
+                        char line[80];
+                        int n = snprintf(line, sizeof(line), "  +%02X", off);
+                        for (uint32_t k = 0; k < 16; k += 4)
+                            n += snprintf(line + n, sizeof(line) - n, " %08X", GuestLoad32(o + off + k));
+                        RuntimeLog("%s\n", line);
+                    }
+                    if (cls != "Font")
+                        continue;
+                    // UFont: +0x2C CharactersPerPage, +0x30 TArray<FFontPage{UTexture*, TArray<FFontCharacter{U,V,USize,VSize}>}>
+                    const uint32_t pages = GuestLoad32(o + 0x30), npages = GuestLoad32(o + 0x34);
+                    for (uint32_t p = 0; p < npages && p < 16; p++)
+                    {
+                        const uint32_t tex = GuestLoad32(pages + p * 16), chars = GuestLoad32(pages + p * 16 + 4), nchars = GuestLoad32(pages + p * 16 + 8);
+                        RuntimeLog("[font] %s page %u texture %s %s @%08X chars %u @%08X\n", NameOf(o).c_str(), p, ClassName(tex).c_str(),
+                            NameOf(tex).c_str(), tex, nchars, chars);
+                        for (uint32_t c = 0; c < nchars; c++)
+                            RuntimeLog("[glyph] %s %u %d %d %d %d\n", NameOf(o).c_str(), p * GuestLoad32(o + 0x2C) + c, int(GuestLoad32(chars + c * 16)),
+                                int(GuestLoad32(chars + c * 16 + 4)), int(GuestLoad32(chars + c * 16 + 8)), int(GuestLoad32(chars + c * 16 + 12)));
+                        if (tex && GuestRangeReadable(g_base + tex, 0x200))
+                            for (uint32_t off = 0; off < 0x200; off += 16)
+                                RuntimeLog("  tex+%03X %08X %08X %08X %08X\n", off, GuestLoad32(tex + off), GuestLoad32(tex + off + 4),
+                                    GuestLoad32(tex + off + 8), GuestLoad32(tex + off + 12));
+                    }
+                }
+        }
+    }
     // Reflection dumps, once a controller exists (finding script properties without the packages):
     // SCDA_DUMP_NAMES=<sub>[,<sub>..] logs every GNames entry containing a substring (case-insensitive);
     // SCDA_DUMP_PROPS=<class>[,<class>..] logs each class's own properties + byte offsets, found

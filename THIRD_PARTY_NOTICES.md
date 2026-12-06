@@ -16,6 +16,8 @@ SCDA Recomp is licensed under GPL-3.0 (see `LICENSE`). It builds on or adapts:
 | FFmpeg (n7.1) | LGPL-2.1+ | XMA audio decoding: libavutil + WMA Pro/XMA2 decoder subset, built unmodified from `external/ffmpeg` (`tools/ffmpeg/`, `runtime/ffmpeg_xma.cmake`) | https://ffmpeg.org |
 | Dear ImGui (v1.91.9) | MIT | Extra Settings menu (F1 / L3+R3), vendored unmodified in `runtime/thirdparty/imgui/` | https://github.com/ocornut/imgui |
 | AMD FidelityFX CAS | MIT | Sharpening filter math, reimplemented in `kPostPs` (`runtime/src/gpu/d3d11_renderer.cpp`) | https://github.com/GPUOpen-Effects/FidelityFX-CAS |
+| Russo One (Jovanny Lemonad) | SIL OFL 1.1 | Cyrillic glyphs for the Title menu fonts (Russian text), subset in `runtime/fonts/` (`OFL-RussoOne.txt`) | https://github.com/google/fonts/tree/main/ofl/russoone |
+| Roboto Condensed (Google) | SIL OFL 1.1 | Cyrillic glyphs for the Text/lcd menu fonts (Russian text), weight 500 instance, subset in `runtime/fonts/` (`OFL-RobotoCondensed.txt`) | https://github.com/google/fonts/tree/main/ofl/robotocondensed |
 
 The Tekken Tag Tournament 2 PC port (https://github.com/shihabal3amri/tekken-tag-tournament-2-pc)
 is used as a design reference only. No code from it is included: it has no license.

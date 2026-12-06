@@ -35,6 +35,7 @@ endif()
 set(SCDA_UPDATE_REPO "octagram-labs-group/SCDA360pcport" CACHE STRING "GitLab group/name the update check asks" FORCE)
 set(SCDA_UPDATE_FORGE_REPO "8gramlabs/SCDA360pcport" CACHE STRING "git.8gramlabs.com owner/name the update check also asks (empty = none)")
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/fonts.cmake")
 if(NOT WIN32)
     # Native Linux (docs/linux_plan.md): separate target list while the port is in progress.
     include("${CMAKE_CURRENT_SOURCE_DIR}/linux.cmake")
@@ -121,6 +122,8 @@ add_executable(scda
     src/host_window.cpp
     src/overlay.cpp
     src/menu_hooks.cpp
+    src/magma_font.cpp
+    ${SCDA_FONT_SOURCES}
     src/updater.cpp
     src/steam_shortcut.cpp
     src/imports.cpp

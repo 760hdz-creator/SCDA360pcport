@@ -50,6 +50,8 @@ set(SCDA_LINUX_SOURCES
     src/audio_trace.cpp
     src/idle_sleep.cpp
     src/menu_hooks.cpp
+    src/magma_font.cpp
+    ${SCDA_FONT_SOURCES}
     src/wait_trace.cpp
     src/xma_xaudio.cpp
     src/platform/win32_compat.cpp
