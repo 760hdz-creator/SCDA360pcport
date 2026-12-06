@@ -656,6 +656,8 @@ bool PromptPatchConsoleDialog(std::vector<uint8_t>& file, const char* lang, cons
         { "deu", L"Schalten Sie den PC nicht aus.", L"Daten werden vom Speichergerät abgerufen. Schalten Sie den PC nicht aus." },
         { "esp", L"Por favor, no apagues el PC.", L"Cargando datos de la unidad de almacenamiento. Por favor, no apagues el PC." },
         { "ita", L"Non spegnere il PC.", L"Recupero dati dal dispositivo di salvataggio, non spegnere il PC." },
+        // Screens\rus (#43, made by the player): only when its layout passes the check below.
+        { "rus", L"Не выключайте компьютер.", L"Загрузка данных с устройства хранения. Не выключайте компьютер." },
     };
     const wchar_t* text = nullptr;
     for (auto& t : kText)
