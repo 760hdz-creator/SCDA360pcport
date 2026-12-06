@@ -372,15 +372,19 @@ std::vector<uint8_t> CompileHlsl(const std::string& hlsl, bool pixel, std::strin
 // strictness flag exists there; the shader diff test compares its output with fxc's.
 static std::vector<uint8_t> CompilePlatform(const std::string& hlsl, const char* profile, std::string* error)
 {
-    static const vkd3d_shader_macro kVertexDefines[] = { { "SCDA_VERTEX", "1" } };
+    // const is defined away: vkd3d-shader 1.19 miscompiles const locals. One in an [unroll] loop body
+    // was evaluated once for all iterations (TexSwizzle: grayscale resolve copies), and in the point
+    // sprite GS the size computed from a const local was dropped (uninitialized register: zero-size
+    // sprites, Okhotsk_02 snow missing). Plain locals compile right; fxc output is unchanged.
+    static const vkd3d_shader_macro kDefines[] = { { "const", "" }, { "SCDA_VERTEX", "1" } };
     const bool vertex = profile[0] == 'v';
     vkd3d_shader_hlsl_source_info source{ VKD3D_SHADER_STRUCTURE_TYPE_HLSL_SOURCE_INFO };
     source.entry_point = "main";
     source.profile = profile;
     vkd3d_shader_preprocess_info preprocess{ VKD3D_SHADER_STRUCTURE_TYPE_PREPROCESS_INFO };
     preprocess.next = &source;
-    preprocess.macros = vertex ? kVertexDefines : nullptr;
-    preprocess.macro_count = vertex ? 1 : 0;
+    preprocess.macros = kDefines;
+    preprocess.macro_count = vertex ? 2 : 1;
     static const vkd3d_shader_compile_option kOptions[] = {
         { VKD3D_SHADER_COMPILE_OPTION_API_VERSION, VKD3D_SHADER_API_VERSION_1_19 },
     };
