@@ -123,6 +123,7 @@ add_executable(scda
     src/overlay.cpp
     src/menu_hooks.cpp
     src/magma_font.cpp
+    src/localization.cpp
     ${SCDA_FONT_SOURCES}
     src/updater.cpp
     src/steam_shortcut.cpp

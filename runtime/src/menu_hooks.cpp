@@ -3,9 +3,14 @@
 // it out, and a click on it opens the F1 menu instead of the calibration page (BRIGHTNESS and CONTRAST
 // stay on the OPTIONS page itself). SCDA_NATIVE_CALIBRATION=1 keeps the game's own button.
 #include <platform/win32_compat.h>
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <set>
+#include <string>
 #include <runtime.h>
+#include <localization.h>
+#include <settings.h>
 #include "overlay.h"
 
 extern "C" PPC_FUNC(__imp__sub_8258C230); // Localize(section, key, package, ...) -> UTF-16BE temp buffer
@@ -42,8 +47,27 @@ bool WideEquals(uint8_t* base, uint32_t addr, const char* text)
 
 PPC_FUNC(sub_8258C230)
 {
-    const uint32_t key = ctx.r4.u32;
+    const uint32_t section = ctx.r3.u32, key = ctx.r4.u32, package = ctx.r5.u32;
     __imp__sub_8258C230(ctx, base);
+    // SCDA_TRACE_LOC=1: each distinct package/section/key once, with the text.
+    if (static const bool trace = getenv("SCDA_TRACE_LOC") != nullptr; trace)
+    {
+        auto narrow = [&](uint32_t a) {
+            std::string s;
+            for (uint32_t i = 0; a && i < 200; i++)
+            {
+                const uint16_t c = PPC_LOAD_U16(a + 2 * i);
+                if (!c)
+                    break;
+                s += c < 0x80 ? char(c) : '?';
+            }
+            return s;
+        };
+        static std::set<std::string> seen;
+        const std::string id = narrow(package) + "|" + narrow(section) + "|" + narrow(key);
+        if (seen.insert(id).second)
+            RuntimeLog("[loc] %s = %s\n", id.c_str(), narrow(ctx.r3.u32).c_str());
+    }
     // Same length (14), written over the localizer's temporary buffer: other languages keep their text
     // (the button still opens Extra Settings).
     const uint32_t text = ctx.r3.u32;
@@ -63,7 +87,48 @@ PPC_FUNC(sub_8258C230)
         }
         return;
     }
-    if (Enabled() && WideEquals(base, key, "Calibrate") && WideEquals(base, text, "TV CALIBRATION"))
+    const bool calibrate = Enabled() && WideEquals(base, key, "Calibrate") && WideEquals(base, text, "TV CALIBRATION");
+    // Russian (#43): the string from game\Localization\RUS, written into the localizer's buffer (at least
+    // 1024 characters, sub_8258A900). SCDA_LOC_MISSING=1 logs each non-empty English string without one.
+    if (RussianLanguage() && text)
+    {
+        auto wide = [&](uint32_t a) {
+            std::u16string s;
+            for (uint32_t i = 0; a && i < 1024; i++)
+            {
+                const uint16_t c = PPC_LOAD_U16(a + 2 * i);
+                if (!c)
+                    break;
+                s += char16_t(c);
+            }
+            return s;
+        };
+        std::u16string russian;
+        if (calibrate)
+            russian = u"ДОП. НАСТРОЙКИ";
+        if (calibrate || RussianText(wide(package), wide(section), wide(key), russian))
+        {
+            const size_t n = std::min<size_t>(russian.size(), 1023);
+            for (size_t i = 0; i < n; i++)
+                PPC_STORE_U16(text + 2 * uint32_t(i), uint16_t(russian[i]));
+            PPC_STORE_U16(text + 2 * uint32_t(n), 0);
+            return;
+        }
+        if (static const bool missing = getenv("SCDA_LOC_MISSING") != nullptr; missing && PPC_LOAD_U16(text))
+        {
+            auto narrow = [](const std::u16string& s) {
+                std::string out;
+                for (char16_t c : s)
+                    out += c < 0x80 ? char(c) : '?';
+                return out;
+            };
+            static std::set<std::u16string> seen;
+            const std::u16string id = wide(package) + u"|" + wide(section) + u"|" + wide(key);
+            if (seen.insert(id).second)
+                RuntimeLog("[loc] missing %s = %s\n", narrow(id).c_str(), narrow(wide(text)).c_str());
+        }
+    }
+    if (calibrate)
     {
         const char* label = "EXTRA SETTINGS";
         for (uint32_t i = 0; label[i]; i++)
