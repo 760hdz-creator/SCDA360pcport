@@ -59,14 +59,18 @@ PPC_FUNC(sub_8258C230)
                 const uint16_t c = PPC_LOAD_U16(a + 2 * i);
                 if (!c)
                     break;
-                s += c < 0x80 ? char(c) : '?';
+                char hex[8];
+                snprintf(hex, sizeof(hex), "\\x%02X", c);
+                s += c < 0x20 ? std::string(hex) : c < 0x80 ? std::string(1, char(c)) : std::string("?");
             }
             return s;
         };
+        // SCDA_TRACE_LOC=2: every call, with the caller.
+        static const bool all = !strcmp(getenv("SCDA_TRACE_LOC"), "2");
         static std::set<std::string> seen;
         const std::string id = narrow(package) + "|" + narrow(section) + "|" + narrow(key);
-        if (seen.insert(id).second)
-            RuntimeLog("[loc] %s = %s\n", id.c_str(), narrow(ctx.r3.u32).c_str());
+        if (all || seen.insert(id).second)
+            RuntimeLog("[loc] %s = %s (lr %08X)\n", id.c_str(), narrow(ctx.r3.u32).c_str(), uint32_t(ctx.lr));
     }
     // Same length (14), written over the localizer's temporary buffer: other languages keep their text
     // (the button still opens Extra Settings).
@@ -112,6 +116,13 @@ PPC_FUNC(sub_8258C230)
             for (size_t i = 0; i < n; i++)
                 PPC_STORE_U16(text + 2 * uint32_t(i), uint16_t(russian[i]));
             PPC_STORE_U16(text + 2 * uint32_t(n), 0);
+            if (getenv("SCDA_TRACE_LOC"))
+            {
+                std::string s;
+                for (char16_t c : russian)
+                    s += c == '\n' ? std::string("\\x0A") : c < 0x80 ? std::string(1, char(c)) : std::string("?");
+                RuntimeLog("[loc] russian %zu: %s\n", russian.size(), s.c_str());
+            }
             return;
         }
         if (static const bool missing = getenv("SCDA_LOC_MISSING") != nullptr; missing && PPC_LOAD_U16(text))

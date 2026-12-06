@@ -1,7 +1,8 @@
 // Russian text (#43): .int files in game\Localization\RUS (any subfolder), one per localization
 // package, named like the package's last path part (Localization\PreGameMenus -> PreGameMenus.int;
 // .int, .rus, .rut and .txt are read). UTF-16 with BOM, UTF-8, or Windows-1251 without BOM.
-// Lines: [Section], Key=Value (a value in double quotes loses them), ; or // comments.
+// Lines: [Section], Key=Value (a value in double quotes loses them; \n is a line break), ; or // comments.
+// tools/loc_template.py writes the English files from the game as templates.
 #include <platform/win32_compat.h>
 #include <algorithm>
 #include <filesystem>
@@ -153,6 +154,8 @@ Table Load()
             std::u16string value = Trim(line.substr(eq + 1));
             if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
                 value = value.substr(1, value.size() - 2);
+            for (size_t n; (n = value.find(u"\\n")) != std::u16string::npos;) // like the game's own loader
+                value.replace(n, 2, u"\n");
             package[section + "\n" + Ascii(Trim(line.substr(0, eq)))] = value;
             entries++;
         }
