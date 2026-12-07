@@ -13,6 +13,7 @@ set SCDA_NUM=0.0.0
 for /f "tokens=3" %%n in ('findstr /b /c:"project(SCDARecomp VERSION" ..\..\runtime\CMakeLists.txt') do set SCDA_NUM=%%n
 copy /y ..\..\recomplauncher.json recomplauncher.json >nul || exit /b 1
 del /q SCDA-Recomp-%SCDA_NUM%-Windows-x64.zip 2>nul
-tar -a -c -f SCDA-Recomp-%SCDA_NUM%-Windows-x64.zip SCDA_Setup.exe recomplauncher.json || exit /b 1
+rem Windows bsdtar: -a picks zip from the extension. Git's GNU tar (if first on PATH) writes a plain tar instead.
+"%SystemRoot%\System32\tar.exe" -a -c -f SCDA-Recomp-%SCDA_NUM%-Windows-x64.zip SCDA_Setup.exe recomplauncher.json || exit /b 1
 del /q recomplauncher.json
 echo Built SCDA-Recomp-%SCDA_NUM%-Windows-x64.zip
