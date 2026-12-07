@@ -165,6 +165,8 @@ void Save(const DisplaySettings& before, const DisplaySettings& after)
         save("PerformanceOverlay", kOverlayNames[after.performanceOverlay]);
     if (before.monitor != after.monitor)
         save("Monitor", std::to_string(after.monitor));
+    if (before.gpu != after.gpu)
+        save("GPU", after.gpu.empty() ? "Default" : after.gpu);
 }
 
 std::string Resolution(uint32_t scale) { return std::to_string(1280 * scale) + "x" + std::to_string(720 * scale); }
@@ -194,6 +196,43 @@ int MonitorCount()
 #endif
 }
 
+std::string LowerAscii(std::string v)
+{
+    for (char& c : v)
+        if (c >= 'A' && c <= 'Z')
+            c = char(c - 'A' + 'a');
+    return v;
+}
+
+// [Display] GPU: Default (the system's choice, the default) or one adapter by name.
+void GpuCombo(DisplaySettings& s)
+{
+    static const std::vector<std::string> gpus = D3D11Renderer::GpuNames(); // listed once
+#ifdef _WIN32
+    const char* const kDefault = "Default (Windows chooses)";
+#else
+    const char* const kDefault = "Default";
+#endif
+    bool found = s.gpu.empty();
+    std::string current = kDefault;
+    for (const std::string& name : gpus)
+        if (!s.gpu.empty() && LowerAscii(name) == LowerAscii(s.gpu))
+            current = name, found = true;
+    if (!found)
+        current = s.gpu + " (not found: default used)";
+    if (ImGui::BeginCombo("Graphics card", current.c_str()))
+    {
+        if (ImGui::Selectable(kDefault, s.gpu.empty()))
+            s.gpu.clear();
+        for (const std::string& name : gpus)
+            if (ImGui::Selectable(name.c_str(), !s.gpu.empty() && LowerAscii(name) == LowerAscii(s.gpu)))
+                s.gpu = name;
+        ImGui::EndCombo();
+    }
+    Hint("The GPU the game renders on. Default lets the system pick (Windows: Settings > System > Display > Graphics). "
+         "Applies the next time the game starts.");
+}
+
 void DisplayTab(DisplaySettings& s)
 {
     int mode = s.mode;
@@ -206,6 +245,7 @@ void DisplayTab(DisplaySettings& s)
         s.monitor = uint32_t(monitor);
     if (monitors > 1)
         Hint("Which monitor the game opens on. Applies the next time the game starts.");
+    GpuCombo(s);
     ImGui::Checkbox("VSync", &s.vsync);
     bool fps60 = s.frameRate == 60;
     if (ImGui::Checkbox("60 FPS", &fps60))

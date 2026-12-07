@@ -156,6 +156,8 @@ DisplaySettings LoadDisplaySettings(const std::filesystem::path& ini)
             if (v >= 0 && v <= 7)
                 s.monitor = uint32_t(v);
         }
+        else if (key == "gpu")
+            s.gpu = value == "default" ? "" : value;
         else if (key == "upscaling")
         {
             for (int m = DisplaySettings::UpOff; m <= DisplaySettings::UpUltraPerformance; m++)

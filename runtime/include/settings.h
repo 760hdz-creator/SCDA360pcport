@@ -40,6 +40,10 @@ struct DisplaySettings
     // [Display] PerformanceOverlay=Off|FPS|Detailed: corner overlay (fps; + frame time, CPU, resolution).
     enum Overlay { OverlayOff, OverlayFps, OverlayDetailed } performanceOverlay = OverlayOff;
     uint32_t monitor = 0; // [Display] Monitor=0..7: 0 primary, then the other displays (next start)
+    // [Display] GPU=Default|<adapter name>: the graphics card the game renders on (next start).
+    // Empty = Default: the system's choice (Windows: Settings > Display > Graphics). Lowercased when
+    // loaded; a name no adapter has falls back to Default.
+    std::string gpu;
 };
 
 // Internal resolution scale for an upscaling mode: the window height divided by the mode's ratio

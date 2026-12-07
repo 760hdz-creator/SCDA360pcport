@@ -19,6 +19,14 @@ TEST(settings_defaults_when_missing)
     CHECK(!s.drawBackFaces); // console culling by default (mirrors need it)
     CHECK_EQ(s.fov, 75u);   // the game's own field of view
     CHECK_EQ(s.frameRate, 30u); // the console's cap
+    CHECK(s.gpu.empty());       // Default graphics card: the system's choice
+}
+
+TEST(settings_gpu)
+{
+    CHECK(LoadDisplaySettings(Ini("[Display]\nGPU=Default\n")).gpu.empty());
+    CHECK(LoadDisplaySettings(Ini("[Display]\nGPU=\n")).gpu.empty());
+    CHECK(LoadDisplaySettings(Ini("[Display]\nGPU=NVIDIA GeForce RTX 4070\n")).gpu == "nvidia geforce rtx 4070");
 }
 
 TEST(settings_frame_rate)

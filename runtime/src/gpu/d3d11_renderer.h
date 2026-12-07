@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 #include <gpu/frame_queue.h>
 
 struct DrawResources;
@@ -25,7 +26,11 @@ public:
     ~D3D11Renderer() override;
     // scale: internal resolution factor (settings.ini [Display] Scale, 1-4) for EDRAM targets and resolves;
     // anisotropy: minimum for linear-filtered textures ([Display] Anisotropy, 1-16).
-    bool Init(HWND hwnd, uint32_t width, uint32_t height, bool vsync, uint32_t scale = 1, uint32_t anisotropy = 1);
+    // gpu: adapter name ([Display] GPU, any case); empty, not found or failing = the system's default adapter.
+    bool Init(HWND hwnd, uint32_t width, uint32_t height, bool vsync, uint32_t scale = 1, uint32_t anisotropy = 1,
+              const std::string& gpu = {});
+    // Hardware adapters (no software renderer), in DXGI order: the first is the system default.
+    static std::vector<std::string> GpuNames();
     void Present(const Frame& frame) override;
     void Resize(uint32_t width, uint32_t height);
     uint64_t PresentedFrames() const { return m_presented; }

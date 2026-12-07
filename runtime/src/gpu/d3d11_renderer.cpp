@@ -651,7 +651,54 @@ void D3D11Renderer::ReleaseAll()
 
 D3D11Renderer::~D3D11Renderer() { ReleaseAll(); }
 
-bool D3D11Renderer::Init(HWND hwnd, uint32_t width, uint32_t height, bool vsync, uint32_t scale, uint32_t anisotropy)
+namespace
+{
+// Adapter names are ASCII in practice; anything else becomes '?' (WCHAR is 4 bytes under DXVK native).
+std::string AdapterName(const DXGI_ADAPTER_DESC1& d)
+{
+    std::string s;
+    for (size_t i = 0; i < sizeof(d.Description) / sizeof(d.Description[0]) && d.Description[i]; i++)
+        s += d.Description[i] < 0x80 ? char(d.Description[i]) : '?';
+    return s;
+}
+
+std::string LowerAscii(std::string s)
+{
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z')
+            c = char(c - 'A' + 'a');
+    return s;
+}
+
+// Calls f(adapter, name) for each hardware adapter until it returns true.
+template <class F> void ForEachAdapter(F f)
+{
+    IDXGIFactory1* factory = nullptr;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void**)&factory)))
+        return;
+    IDXGIAdapter1* adapter = nullptr;
+    for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; i++)
+    {
+        DXGI_ADAPTER_DESC1 d{};
+        const bool hardware = SUCCEEDED(adapter->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE);
+        const bool done = hardware && f(adapter, AdapterName(d));
+        adapter->Release();
+        if (done)
+            break;
+    }
+    factory->Release();
+}
+} // namespace
+
+std::vector<std::string> D3D11Renderer::GpuNames()
+{
+    std::vector<std::string> names;
+    ForEachAdapter([&](IDXGIAdapter1*, const std::string& name) { names.push_back(name); return false; });
+    return names;
+}
+
+bool D3D11Renderer::Init(HWND hwnd, uint32_t width, uint32_t height, bool vsync, uint32_t scale, uint32_t anisotropy,
+                         const std::string& gpu)
 {
     m_scale = std::clamp<uint32_t>(scale, 1, 4);
     m_anisotropy = std::clamp<uint32_t>(anisotropy, 1, 16);
@@ -673,8 +720,35 @@ bool D3D11Renderer::Init(HWND hwnd, uint32_t width, uint32_t height, bool vsync,
     D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     // SCDA_D3D_DEBUG=1: debug layer; its messages go to the runtime log after each frame.
     UINT flags = getenv("SCDA_D3D_DEBUG") ? D3D11_CREATE_DEVICE_DEBUG : 0;
-    HRESULT hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, &level, 1,
-        D3D11_SDK_VERSION, &sd, &m_swapChain, &m_device, nullptr, &m_context);
+    // [Display] GPU: that adapter; Default (empty), a name no adapter has, or a failed device = the
+    // system's default adapter (nullptr, as before the setting existed).
+    IDXGIAdapter1* chosen = nullptr;
+    if (!gpu.empty())
+    {
+        const std::string want = LowerAscii(gpu);
+        ForEachAdapter([&](IDXGIAdapter1* a, const std::string& name)
+        {
+            if (LowerAscii(name) != want)
+                return false;
+            (chosen = a)->AddRef();
+            return true;
+        });
+        if (!chosen)
+            RuntimeLog("[d3d11] GPU \"%s\" not found: using the default\n", gpu.c_str());
+    }
+    HRESULT hr = E_FAIL;
+    if (chosen)
+    {
+        hr = D3D11CreateDeviceAndSwapChain(chosen, D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags, &level, 1,
+            D3D11_SDK_VERSION, &sd, &m_swapChain, &m_device, nullptr, &m_context);
+        chosen->Release();
+        if (FAILED(hr))
+            RuntimeLog("[d3d11] GPU \"%s\" failed (0x%08X): using the default\n", gpu.c_str(), unsigned(hr));
+    }
+    const bool onChosen = SUCCEEDED(hr);
+    if (FAILED(hr))
+        hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, &level, 1,
+            D3D11_SDK_VERSION, &sd, &m_swapChain, &m_device, nullptr, &m_context);
     if (FAILED(hr) && flags)
     {
         printf("[d3d11] debug layer unavailable (install Graphics Tools)\n");
@@ -683,6 +757,21 @@ bool D3D11Renderer::Init(HWND hwnd, uint32_t width, uint32_t height, bool vsync,
     }
     if (FAILED(hr))
         return false;
+    IDXGIDevice* dxgiDevice = nullptr;
+    if (SUCCEEDED(m_device->QueryInterface(__uuidof(IDXGIDevice), (void**)&dxgiDevice)))
+    {
+        IDXGIAdapter* adapter = nullptr;
+        IDXGIAdapter1* adapter1 = nullptr;
+        DXGI_ADAPTER_DESC1 d{};
+        if (SUCCEEDED(dxgiDevice->GetAdapter(&adapter)) &&
+            SUCCEEDED(adapter->QueryInterface(__uuidof(IDXGIAdapter1), (void**)&adapter1)) && SUCCEEDED(adapter1->GetDesc1(&d)))
+            RuntimeLog("[d3d11] GPU: %s (%s)\n", AdapterName(d).c_str(), onChosen ? "chosen" : "default");
+        if (adapter1)
+            adapter1->Release();
+        if (adapter)
+            adapter->Release();
+        dxgiDevice->Release();
+    }
     CreateBackBufferView();
     if (m_backBuffer && !CreateDrawResources())
         printf("[d3d11] draw resources unavailable: presenting placeholder frames\n");
