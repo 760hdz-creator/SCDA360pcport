@@ -342,7 +342,8 @@ tools\test_runtime.bat
 ```
 
 Linux (Ubuntu 24.04 or WSL, clang 18): `tools/linux/deps.sh` builds SDL3, DXVK native and vkd3d-shader (with
-`tools/linux/vkd3d-1.19-scda.patch`), then `tools/linux/package.sh` builds `scda` and the setup tools and writes
+`tools/linux/vkd3d-1.19-scda.patch`), `tools/linux/ffmpeg.sh` configures the FFmpeg XMA decoder (without it
+the build stops: the game would have no music or voices), then `tools/linux/package.sh` builds `scda` and the setup tools and writes
 the `.tar.gz`. The translated code in `generated/` comes from the Windows steps above.
 
 `STATE.md` has the detailed build notes, debug switches and current findings.

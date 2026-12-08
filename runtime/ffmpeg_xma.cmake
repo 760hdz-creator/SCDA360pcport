@@ -16,14 +16,22 @@ endif()
 
 add_library(scda_xma STATIC ${FFMPEG_AVUTIL_SOURCES} ${FFMPEG_AVCODEC_SOURCES} src/xma_ffmpeg.c)
 target_include_directories(scda_xma PRIVATE "${FFMPEG_BUILD}" "${FFMPEG_SRC}" src)
-# CPPFLAGS from configure's config.mak (msvc toolchain).
-target_compile_definitions(scda_xma PRIVATE HAVE_AV_CONFIG_H _ISOC99_SOURCE _FILE_OFFSET_BITS=64
-    _LARGEFILE_SOURCE _WIN32_WINNT=0x0600 _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS
-    _CRT_NONSTDC_NO_WARNINGS)
-# Third-party code: its warnings are not ours to fix. /fp:strict (global) is kept.
-target_compile_options(scda_xma PRIVATE /w)
+if(MSVC)
+    # CPPFLAGS from configure's config.mak (msvc toolchain).
+    target_compile_definitions(scda_xma PRIVATE HAVE_AV_CONFIG_H _ISOC99_SOURCE _FILE_OFFSET_BITS=64
+        _LARGEFILE_SOURCE _WIN32_WINNT=0x0600 _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS
+        _CRT_NONSTDC_NO_WARNINGS)
+    # Third-party code: its warnings are not ours to fix. /fp:strict (global) is kept.
+    target_compile_options(scda_xma PRIVATE /w)
 
-# Offline decode of SCDA_DUMP_XMA packet dumps (tests/xma_decode_tool.cpp).
-add_executable(scda_xma_tool tests/xma_decode_tool.cpp)
-target_include_directories(scda_xma_tool PRIVATE src)
-target_link_libraries(scda_xma_tool PRIVATE scda_xma bcrypt)
+    # Offline decode of SCDA_DUMP_XMA packet dumps (tests/xma_decode_tool.cpp).
+    add_executable(scda_xma_tool tests/xma_decode_tool.cpp)
+    target_include_directories(scda_xma_tool PRIVATE src)
+    target_link_libraries(scda_xma_tool PRIVATE scda_xma bcrypt)
+else()
+    # Linux (tools/linux/ffmpeg.sh, clang toolchain): CPPFLAGS from its config.mak.
+    target_compile_definitions(scda_xma PRIVATE HAVE_AV_CONFIG_H _ISOC11_SOURCE _FILE_OFFSET_BITS=64
+        _LARGEFILE_SOURCE _POSIX_C_SOURCE=200112 _XOPEN_SOURCE=600)
+    target_compile_options(scda_xma PRIVATE -w -std=c17 -pthread)
+    target_link_libraries(scda_xma PUBLIC m)
+endif()
