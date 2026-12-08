@@ -896,10 +896,12 @@ bool D3D11Renderer::CreateDrawResources()
         if (FAILED(m_device->CreateBuffer(&bd, nullptr, &r->constants[i])))
             return false;
     }
-    // SCDA_NO_CB_RING=1: whole b0/b1 uploads (old). Needs constant buffer offsetting (D3D11.1).
+    // SCDA_NO_CB_RING=1: whole b0/b1 uploads (old). Needs constant buffer offsetting and NO_OVERWRITE
+    // maps of dynamic constant buffers (both D3D11.1 caps).
     D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
     if (!getenv("SCDA_NO_CB_RING") && SUCCEEDED(m_context->QueryInterface(IID_PPV_ARGS(&r->context1))) &&
-        SUCCEEDED(m_device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS, &options, sizeof options)) && options.ConstantBufferOffsetting)
+        SUCCEEDED(m_device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS, &options, sizeof options)) && options.ConstantBufferOffsetting &&
+        options.MapNoOverwriteOnDynamicConstantBuffer)
     {
         D3D11_BUFFER_DESC bd{ kCbRingBytes, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE };
         if (FAILED(m_device->CreateBuffer(&bd, nullptr, &r->cbRing)))
