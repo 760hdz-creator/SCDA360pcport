@@ -111,6 +111,7 @@ private:
     bool UploadSharedSlice(const SharedConstants& shared);
     void ApplyRegisterWrites(const Frame& frame, size_t end);
     void UploadVertexMemory(const DrawCall& d, const Frame& frame);
+    void StageMemoryUploads(const Frame& frame, size_t draws);
     void FlushMemoryUploads();
     void Blit(ID3D11ShaderResourceView* source);
     // PostFx path of Blit: FXAA (source size), scaling, sharpening + ramp, through intermediate targets.

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <atomic>
 #include <set>
@@ -30,12 +31,27 @@ namespace
 struct CbStats
 {
     unsigned long long aluBinds[2], aluUploads[2], sharedBinds, sharedUploads, memUploads, memBytes;
+    unsigned long long memMaps, memCopies, memFallbacks, stateSkips;
     unsigned long long sharedNs, memNs; // render-thread time in the b2 upload / guest memory uploads
 };
 CbStats g_cbStats{};
 }
 
 using Microsoft::WRL::ComPtr;
+
+// DrawResources::shadow: true = bind (want is recorded as bound), false = the same value is bound.
+template <class T> static bool Shadowed(uint32_t& valid, uint32_t bit, T& have, const T& want)
+{
+    static const bool off = getenv("SCDA_NO_STATE_SHADOW") != nullptr;
+    if (!off && (valid & (1u << bit)) && have == want)
+    {
+        g_cbStats.stateSkips++;
+        return false;
+    }
+    have = want;
+    valid |= 1u << bit;
+    return true;
+}
 
 template <class T> static void Release(T*& p)
 {
@@ -454,6 +470,7 @@ static_assert(kSharedSliceBytes == 1280);
 // helipad, more while a map streams in). There, 6.2k UpdateSubresource calls took 6.2 ms per present
 // on the render thread, the ring 2.4 ms, and frames went from 39.5 to 32.6 ms (RTX 4080, native D3D11).
 constexpr UINT kMemRingBytes = 32u << 20;
+constexpr UINT kNotStaged = ~0u;
 
 struct DrawResources
 {
@@ -471,6 +488,24 @@ struct DrawResources
     // becomes a render target, so the shadow could otherwise claim a slot that is now null).
     ID3D11ShaderResourceView* boundSrv[2][96] = {};
     bool srvShadow = false;
+    // Pipeline state as bound now: Shadowed skips a bind of the same value. One bit per entry in
+    // shadowValid; every pass that binds its own state (resolve, blit, post, overlay, frame start)
+    // clears it with srvShadow. SCDA_NO_STATE_SHADOW=1: always bind.
+    struct
+    {
+        ID3D11BlendState* blend;
+        std::array<float, 4> factor;
+        ID3D11RasterizerState* raster;
+        ID3D11DepthStencilState* depth;
+        UINT ref;
+        std::array<ID3D11SamplerState*, 16> samplers;
+        ID3D11VertexShader* vs;
+        ID3D11PixelShader* ps;
+        ID3D11GeometryShader* gs;
+        UINT topology;
+        ID3D11ShaderResourceView* memory;
+    } shadow{};
+    uint32_t shadowValid = 0;
     ColorTarget* last = nullptr; // RT0 of the last draw or resolve: presented when there is no frontbuffer
     SurfaceLayout lastLayout{ 1280, 1, 1, 1280, 1280 }; // surface layout `last` was bound with
     ComPtr<ID3D11VertexShader> blitVs;
@@ -511,6 +546,7 @@ struct DrawResources
     // per present against 1.9 ms for UpdateSubresource, and frames took 1.6 ms longer.
     ComPtr<ID3D11Buffer> sharedRing;
     UINT sharedRingOffset = 0;
+    UINT sharedFirst = 0, gsSharedFirst = ~0u; // slice of the last b2 upload / bound to GS (~0u = constants[2])
     ComPtr<ID3D11ShaderResourceView> white;
     // Raw view of guest physical memory from address 0 (t96); grown on demand.
     ComPtr<ID3D11Buffer> memory;
@@ -579,10 +615,14 @@ struct DrawResources
     {
         uint32_t physical, bytes;
         const uint8_t* data;
+        UINT ring; // offset in memRing (StageMemoryUploads), kNotStaged = UpdateSubresource
     };
     std::vector<MemUpload> memPending;
     ComPtr<ID3D11Buffer> memRing; // SCDA_NO_MEM_RING=1: off
     UINT memRingPos = 0;
+    UINT memRingBytes = kMemRingBytes; // SCDA_MEM_RING_KB=<n>: smaller (wrap test)
+    std::vector<UINT> memRingAt;       // per Frame::memory index: ring offset this frame, or kNotStaged
+    std::vector<uint32_t> memStaged;   // the indices StageMemoryUploads copied, in ring order
     std::unordered_map<uint64_t, ComPtr<ID3D11ShaderResourceView>> textures;
     // Cube textures (fetch dimension 3) by fetch constant, re-made when the faces' guest bytes change.
     struct CubeEntry
@@ -910,7 +950,9 @@ bool D3D11Renderer::CreateDrawResources()
         if (!getenv("SCDA_SHARED_RING") || FAILED(m_device->CreateBuffer(&sd, nullptr, &r->sharedRing)))
             r->sharedRing.Reset();
     }
-    D3D11_BUFFER_DESC md{ kMemRingBytes, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE };
+    if (const char* kb = getenv("SCDA_MEM_RING_KB"))
+        r->memRingBytes = std::clamp<UINT>(UINT(atoi(kb)), 64, kMemRingBytes >> 10) << 10;
+    D3D11_BUFFER_DESC md{ r->memRingBytes, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE };
     if (getenv("SCDA_NO_MEM_RING") || FAILED(m_device->CreateBuffer(&md, nullptr, &r->memRing)))
         r->memRing.Reset();
     RuntimeLog("[gpu] constant ring %s, shared ring %s, memory upload ring %s\n", r->cbRing ? "on" : "off",
@@ -1277,56 +1319,93 @@ static ID3D11DepthStencilView* DepthTargetFor(ID3D11Device* device, ID3D11Device
     return (r.depthTargets[key] = dsv).Get();
 }
 
-// The draw's guest memory ranges (memPending) into r.memory at their physical addresses. With
-// memRing: one Map of the upload ring (NO_OVERWRITE, DISCARD on wrap) holds all of them, then one
-// CopySubresourceRegion per range (GPU-ordered with the draws, like UpdateSubresource). Shaders keep
-// reading r.memory by physical address. A draw's ranges larger than the ring, or a failed Map,
-// take UpdateSubresource.
+// Before a Frame's draws: every snapshot a draw may upload (not in r.memory with that id now) into
+// memRing with one Map (NO_OVERWRITE after the last frame's bytes; DISCARD and offset 0 when they do
+// not fit) and one Unmap; memRingAt[index] = its offset. The copies stay at their draws
+// (FlushMemoryUploads): two snapshots of one range in a frame must reach r.memory in draw order.
+// Snapshots past the ring's size, resident ones evicted mid-frame, or all of them after a failed
+// Map keep kNotStaged and take UpdateSubresource.
+void D3D11Renderer::StageMemoryUploads(const Frame& frame, size_t draws)
+{
+    DrawResources& r = *m_draw;
+    r.memRingAt.assign(frame.memory.size(), kNotStaged);
+    r.memStaged.clear();
+    if (!r.memRing)
+        return;
+    UINT total = 0;
+    for (size_t i = 0; i < draws; i++)
+        for (uint32_t index : frame.draws[i].memory)
+        {
+            if (index >= frame.memory.size() || r.memRingAt[index] != kNotStaged)
+                continue;
+            const Frame::Snapshot& snap = frame.memory[index];
+            const uint32_t physical = uint32_t(snap.key >> 32), bytes = uint32_t(snap.key);
+            if (!bytes || bytes > r.memRingBytes - total || physical + uint64_t(bytes) > (512u << 20))
+                continue;
+            auto up = r.uploaded.find(snap.key);
+            if (up != r.uploaded.end() && up->second == snap.id)
+                continue;
+            r.memRingAt[index] = total;
+            r.memStaged.push_back(index);
+            total += bytes;
+        }
+    if (!total)
+        return;
+    D3D11_MAP type = D3D11_MAP_WRITE_NO_OVERWRITE;
+    UINT at = r.memRingPos;
+    if (at + total > r.memRingBytes)
+    {
+        type = D3D11_MAP_WRITE_DISCARD; // every wrap to 0 discards
+        at = 0;
+    }
+    D3D11_MAPPED_SUBRESOURCE map{};
+    if (FAILED(m_context->Map(r.memRing.Get(), 0, type, 0, &map)))
+    {
+        r.memRingAt.assign(frame.memory.size(), kNotStaged);
+        return;
+    }
+    for (uint32_t index : r.memStaged)
+    {
+        UINT& off = r.memRingAt[index];
+        off += at;
+        memcpy(static_cast<uint8_t*>(map.pData) + off, frame.memory[index].Bytes().data(), uint32_t(frame.memory[index].key));
+    }
+    m_context->Unmap(r.memRing.Get(), 0);
+    r.memRingPos = at + total;
+    g_cbStats.memMaps++;
+}
+
+// The draw's guest memory ranges (memPending) into r.memory at their physical addresses: staged ones
+// by CopySubresourceRegion from memRing (GPU-ordered with the draws, like UpdateSubresource; ranges
+// adjacent both in guest memory and in the ring are one copy), the rest by UpdateSubresource.
+// Shaders keep reading r.memory by physical address.
 void D3D11Renderer::FlushMemoryUploads()
 {
     DrawResources& r = *m_draw;
-    if (r.memPending.empty() || !r.memory)
+    if (!r.memory)
         return;
-    UINT total = 0;
-    for (const auto& p : r.memPending)
-        total += (p.bytes + 15) & ~15u;
-    D3D11_MAPPED_SUBRESOURCE map{};
-    bool mapped = false;
-    UINT at = r.memRingPos;
-    if (r.memRing && total <= kMemRingBytes)
+    for (size_t i = 0; i < r.memPending.size(); i++)
     {
-        D3D11_MAP type = D3D11_MAP_WRITE_NO_OVERWRITE;
-        if (at + total > kMemRingBytes)
-        {
-            type = D3D11_MAP_WRITE_DISCARD;
-            at = 0;
-        }
-        mapped = SUCCEEDED(m_context->Map(r.memRing.Get(), 0, type, 0, &map));
-    }
-    if (!mapped)
-    {
-        for (const auto& p : r.memPending)
+        const auto& p = r.memPending[i];
+        if (p.ring == kNotStaged)
         {
             D3D11_BOX box{ p.physical, 0, 0, p.physical + p.bytes, 1, 1 };
             m_context->UpdateSubresource(r.memory.Get(), 0, &box, p.data, 0, 0);
+            g_cbStats.memFallbacks++;
+            continue;
         }
-        return;
-    }
-    UINT pos = at;
-    for (const auto& p : r.memPending)
-    {
-        memcpy(static_cast<uint8_t*>(map.pData) + pos, p.data, p.bytes);
-        pos += (p.bytes + 15) & ~15u;
-    }
-    m_context->Unmap(r.memRing.Get(), 0);
-    pos = at;
-    for (const auto& p : r.memPending)
-    {
-        D3D11_BOX box{ pos, 0, 0, pos + p.bytes, 1, 1 };
+        UINT bytes = p.bytes;
+        for (; i + 1 < r.memPending.size(); i++)
+        {
+            const auto& n = r.memPending[i + 1];
+            if (n.ring == kNotStaged || n.ring != p.ring + bytes || n.physical != p.physical + bytes)
+                break;
+            bytes += n.bytes;
+        }
+        D3D11_BOX box{ p.ring, 0, 0, p.ring + bytes, 1, 1 };
         m_context->CopySubresourceRegion(r.memory.Get(), 0, p.physical, 0, 0, r.memRing.Get(), 0, &box);
-        pos += (p.bytes + 15) & ~15u;
+        g_cbStats.memCopies++;
     }
-    r.memRingPos = pos;
 }
 
 // Guest vertex memory: uploads the snapshots the draw reads unless that version of the range is
@@ -1387,7 +1466,7 @@ void D3D11Renderer::UploadVertexMemory(const DrawCall& d, const Frame& frame)
             }
             r.memoryBytes = size;
         }
-        r.memPending.push_back({ range.physical, range.bytes, snap.Bytes().data() }); // FlushMemoryUploads
+        r.memPending.push_back({ range.physical, range.bytes, snap.Bytes().data(), index < r.memRingAt.size() ? r.memRingAt[index] : kNotStaged });
         g_cbStats.memUploads++;
         g_cbStats.memBytes += range.bytes;
         if (check)
@@ -1415,7 +1494,8 @@ void D3D11Renderer::UploadVertexMemory(const DrawCall& d, const Frame& frame)
     if (timed)
         g_cbStats.memNs += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
     ID3D11ShaderResourceView* mem = r.memorySrv.Get();
-    m_context->VSSetShaderResources(kHlslMemorySlot, 1, &mem);
+    if (Shadowed(r.shadowValid, 6, r.shadow.memory, mem))
+        m_context->VSSetShaderResources(kHlslMemorySlot, 1, &mem);
 }
 
 // texSlots: texture fetch slots (bit n) the draw's shaders sample; only those are decoded and bound.
@@ -1647,8 +1727,8 @@ static void AliasedClearColor(const RegisterFile& regs, float rgba[4], uint64_t 
         rgba[c] = float((dword >> (8 * c)) & 0xFF) / 255.0f;
 }
 
-// b2 (SharedConstants) into the next 256-byte-aligned slice of its own ring, bound to VS, PS and GS
-// (pointListGs reads b2) with a constant offset. Replaces UpdateSubresource of 1264 bytes on ~80% of
+// b2 (SharedConstants) into the next 256-byte-aligned slice of its own ring, bound to VS and PS with
+// a constant offset (and to GS only for pointListGs draws, the one GS that reads b2). Replaces UpdateSubresource of 1264 bytes on ~80% of
 // draws (~11k per frame on the Okhotsk_02 helipad). The ring holds nothing else: a DISCARD on wrap
 // is always followed by this write, so no other bound window can read discarded bytes.
 // False (nothing bound) when Map fails: sharedValid stays false and the next draw tries again.
@@ -1671,7 +1751,7 @@ bool D3D11Renderer::UploadSharedSlice(const SharedConstants& shared)
     ID3D11Buffer* const ring = r.sharedRing.Get();
     r.context1->VSSetConstantBuffers1(2, 1, &ring, &first, &num);
     r.context1->PSSetConstantBuffers1(2, 1, &ring, &first, &num);
-    r.context1->GSSetConstantBuffers1(2, 1, &ring, &first, &num);
+    r.sharedFirst = first; // GS b2: bound at the GSSetShader of a pointListGs draw
     r.sharedRingOffset = at + kSharedSliceBytes;
     return true;
 }
@@ -1843,7 +1923,10 @@ void D3D11Renderer::BindRegisterState(const RegisterFile& regs, uint32_t texSlot
         t.RenderTargetWriteMask = UINT8(b.writeMask);
         m_device->CreateBlendState(&bd, &blend);
     }
-    m_context->OMSetBlendState(blend.Get(), b.factor, 0xFFFFFFFF);
+    std::array<float, 4> factor;
+    std::copy(b.factor, b.factor + 4, factor.begin());
+    if (Shadowed(r.shadowValid, 0, r.shadow.blend, blend.Get()) | Shadowed(r.shadowValid, 1, r.shadow.factor, factor))
+        m_context->OMSetBlendState(blend.Get(), b.factor, 0xFFFFFFFF);
 
     // PA_CL_CLIP_CNTL bit 16 (CLIP_DISABLE): no 0 <= z <= w clip. The title's D3D clears draw at
     // z = -2^-28 with clipping off (Kinshasa scope mask); clipped, they drew nothing.
@@ -1872,7 +1955,8 @@ void D3D11Renderer::BindRegisterState(const RegisterFile& regs, uint32_t texSlot
         rd.SlopeScaledDepthBias = slope;
         m_device->CreateRasterizerState(&rd, &raster);
     }
-    m_context->RSSetState(raster.Get());
+    if (Shadowed(r.shadowValid, 2, r.shadow.raster, raster.Get()))
+        m_context->RSSetState(raster.Get());
 
     HostDepthStencil z = DecodeDepthStencil(regs);
     auto& depth = r.depthStates[(uint64_t(regs[0x2200]) << 16) | (z.stencilEnable ? (regs[0x210D] >> 8) & 0xFFFF : 0)];
@@ -1892,7 +1976,8 @@ void D3D11Renderer::BindRegisterState(const RegisterFile& regs, uint32_t texSlot
         dd.BackFace = face(z.back);
         m_device->CreateDepthStencilState(&dd, &depth);
     }
-    m_context->OMSetDepthStencilState(depth.Get(), z.ref);
+    if (Shadowed(r.shadowValid, 3, r.shadow.depth, depth.Get()) | Shadowed(r.shadowValid, 4, r.shadow.ref, UINT(z.ref)))
+        m_context->OMSetDepthStencilState(depth.Get(), z.ref);
 
     // Textures: every texture fetch constant the stages might sample (the shader's slots are not
     // known here), converted on the CPU once per frame.
@@ -2299,8 +2384,13 @@ void D3D11Renderer::BindRegisterState(const RegisterFile& regs, uint32_t texSlot
         }
         samplers[slot] = state ? state.Get() : r.sampler.Get();
     }
-    m_context->VSSetSamplers(0, 16, samplers);
-    m_context->PSSetSamplers(0, 16, samplers);
+    std::array<ID3D11SamplerState*, 16> wantSamplers;
+    std::copy(samplers, samplers + 16, wantSamplers.begin());
+    if (Shadowed(r.shadowValid, 5, r.shadow.samplers, wantSamplers))
+    {
+        m_context->VSSetSamplers(0, 16, samplers);
+        m_context->PSSetSamplers(0, 16, samplers);
+    }
 }
 
 void D3D11Renderer::ExecuteDraw(const DrawCall& d, const Frame& frame)
@@ -2917,7 +3007,8 @@ void D3D11Renderer::ExecuteDraw(const DrawCall& d, const Frame& frame)
         }
     }
     UploadVertexMemory(d, frame);
-    m_context->VSSetShader(vs.Get(), nullptr, 0);
+    if (Shadowed(r.shadowValid, 7, r.shadow.vs, vs.Get()))
+        m_context->VSSetShader(vs.Get(), nullptr, 0);
     // RB_MODECONTROL 5 (depth only): the pixel shader does not run, so its kills (a masked prepass
     // PS left bound with another draw's texture) must not drop depth (Xenia xenos::ModeControl).
     // SCDA_DEPTH_ONLY_PS=1 runs it anyway (A/B).
@@ -2928,7 +3019,9 @@ void D3D11Renderer::ExecuteDraw(const DrawCall& d, const Frame& frame)
     static const bool aliasTitlePs = getenv("SCDA_ALIAS_TITLE_PS") != nullptr;
     const bool aliasClear = DepthOnlyOverwritesColor(r.regs);
     const bool depthOnly = (r.regs[kRegRbModeControl] & 7) == 5 && !depthOnlyPs && !aliasClear;
-    m_context->PSSetShader(depthOnly ? nullptr : aliasClear && r.zeroPs && !aliasTitlePs ? r.zeroPs.Get() : ps.Get(), nullptr, 0);
+    ID3D11PixelShader* const pixel = depthOnly ? nullptr : aliasClear && r.zeroPs && !aliasTitlePs ? r.zeroPs.Get() : ps.Get();
+    if (Shadowed(r.shadowValid, 8, r.shadow.ps, pixel))
+        m_context->PSSetShader(pixel, nullptr, 0);
     // SCDA_FACE_DRAW=<present>,<draw>: that draw shows its facing instead (red front, green back), unculled
     // and unblended (with SCDA_DUMP_DRAWS: which triangles the rasterizer would cull).
     static unsigned long long facePresent = 0;
@@ -2997,6 +3090,7 @@ void D3D11Renderer::ExecuteDraw(const DrawCall& d, const Frame& frame)
             }
             m_context->OMSetDepthStencilState(off.Get(), 0);
         }
+        r.shadowValid = 0; // PS, rasterizer, blend and depth were set past the shadow
         if (!faceVs && !facePsHash) RuntimeLog("[face] present %llu draw %u vs %016llx: facing shader\n", m_presented, faceDrawIndex, (unsigned long long)d.vs->hash);
     }
     // Issue #28 near clip (kNearClipGs). shortcut: only the Cozumel far-sea plane VS (c5bd822f, 8-index
@@ -3025,8 +3119,17 @@ void D3D11Renderer::ExecuteDraw(const DrawCall& d, const Frame& frame)
         total += topology == 4 || topology == 5;
         clipped += nearClip;
     }
-    m_context->GSSetShader(rectList ? r.rectListGs.Get() : pointList ? r.pointListGs.Get() : nearClip ? r.nearClipGs.Get() : nullptr, nullptr, 0);
-    m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY(topology));
+    ID3D11GeometryShader* const geometry = rectList ? r.rectListGs.Get() : pointList ? r.pointListGs.Get() : nearClip ? r.nearClipGs.Get() : nullptr;
+    if (Shadowed(r.shadowValid, 9, r.shadow.gs, geometry))
+        m_context->GSSetShader(geometry, nullptr, 0);
+    if (pointList && r.sharedRing && r.gsSharedFirst != r.sharedFirst)
+    {
+        const UINT num = kSharedSliceBytes / 16;
+        r.context1->GSSetConstantBuffers1(2, 1, r.sharedRing.GetAddressOf(), &r.sharedFirst, &num);
+        r.gsSharedFirst = r.sharedFirst;
+    }
+    if (Shadowed(r.shadowValid, 10, r.shadow.topology, UINT(topology)))
+        m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY(topology));
     const bool expand = NeedsTriangleListExpansion(d.primType);
     // VGT_INDX_OFFSET (0x2102) applies to auto-generated indices too: JBA HQ draws its BSP polygons as
     // auto-indexed fans (offsets 6000-8000 into one shared buffer); without it every fan used the
@@ -3589,7 +3692,7 @@ void D3D11Renderer::ExecuteResolve(const Resolve& res)
                 {
                     // The source is bound as a render target: unbind it before reading it.
                     m_context->OMSetRenderTargets(0, nullptr, nullptr);
-                    r.bound = false; r.srvShadow = false;
+                    r.bound = false; r.srvShadow = false; r.shadowValid = 0;
                     const int32_t rect[8] = { x0, y0, x1, y1, int32_t(hostDy), int32_t(layout.samplesX), int32_t(layout.samplesY),
                         (((res.copyControl >> 4) & 7) >= 4 ? 1 : 0) | (saturate ? 2 : 0) };
                     m_context->UpdateSubresource(r.saturateRect.Get(), 0, nullptr, rect, 0, 0);
@@ -3686,7 +3789,7 @@ void D3D11Renderer::Blit(ID3D11ShaderResourceView* source)
     ID3D11ShaderResourceView* none = nullptr;
     m_context->PSSetShaderResources(0, 1, &none);
     m_context->OMSetRenderTargets(1, &m_backBuffer, nullptr);
-    r.bound = false; r.srvShadow = false;
+    r.bound = false; r.srvShadow = false; r.shadowValid = 0;
     D3D11_VIEWPORT vp{ 0, 0, float(m_width), float(m_height), 0, 1 };
     m_context->RSSetViewports(1, &vp);
     m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -3711,7 +3814,7 @@ void D3D11Renderer::PostPass(ID3D11ShaderResourceView* source, ID3D11RenderTarge
     ID3D11ShaderResourceView* nones[2] = {};
     m_context->PSSetShaderResources(0, 2, nones);
     m_context->OMSetRenderTargets(1, &target, nullptr);
-    r.bound = false; r.srvShadow = false;
+    r.bound = false; r.srvShadow = false; r.shadowValid = 0;
     D3D11_VIEWPORT vp{ 0, 0, float(width), float(height), 0, 1 };
     m_context->RSSetViewports(1, &vp);
     m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -3841,7 +3944,7 @@ void D3D11Renderer::ApplyScale(uint32_t scale)
     r.depthTargets.clear();
     r.last = nullptr;
     std::fill(r.boundTargets, r.boundTargets + 4, nullptr);
-    r.bound = false; r.srvShadow = false;
+    r.bound = false; r.srvShadow = false; r.shadowValid = 0;
     r.stateDirty = true;
     r.scale = m_scale = scale;
     RuntimeLog("[d3d11] internal resolution %ux%u (scale %u)\n", kTargetWidth * m_scale, 720 * m_scale, m_scale);
@@ -3910,7 +4013,7 @@ void D3D11Renderer::Present(const Frame& frame)
         }
         m_midGuestFrame = frame.partial;
         // EDRAM surfaces persist across frames; only guest clears (resolves) clear them.
-        r.bound = false; r.srvShadow = false; // the first bind sets the targets and their viewport
+        r.bound = false; r.srvShadow = false; r.shadowValid = 0; // the first bind sets the targets and their viewport
         m_context->RSSetState(r.rasterizer.Get());
         m_context->IASetInputLayout(nullptr);
         ID3D11SamplerState* samplers[16];
@@ -3924,7 +4027,10 @@ void D3D11Renderer::Present(const Frame& frame)
         m_context->GSSetConstantBuffers(0, 3, cbs); // pointListGs reads b2
         r.aluHi[0] = r.aluHi[1] = 0; // b0/b1 are the whole buffers again: the next draw binds ring windows
         if (r.sharedRing)
+        {
             r.sharedValid = false; // b2 is constants[2] again (never written in ring mode): the next draw binds a slice
+            r.gsSharedFirst = ~0u;
+        }
         r.stateDirty = true;
         r.applied = 0;
         // Draws and resolves in stream order: resolve k runs before draw resolves[k].drawIndex.
@@ -3947,6 +4053,7 @@ void D3D11Renderer::Present(const Frame& frame)
             if (blobs.size() > 1)
                 PrecompileShaders(blobs, cacheDir);
         }
+        StageMemoryUploads(frame, std::min(frame.draws.size(), drawLimit));
         size_t next = 0, nextQuery = 0, nextFence = 0;
         for (size_t i = 0; i <= std::min(frame.draws.size(), drawLimit); i++)
         {
@@ -4116,7 +4223,11 @@ void D3D11Renderer::Present(const Frame& frame)
     {
         m_context->OMSetRenderTargets(1, &m_backBuffer, nullptr);
         if (m_draw)
-            m_draw->bound = false; m_draw->srvShadow = false;
+        {
+            m_draw->bound = false;
+            m_draw->srvShadow = false;
+            m_draw->shadowValid = 0;
+        }
         m_overlay();
     }
     if (!m_backDumpPath.empty() && m_backBuffer)
@@ -4147,11 +4258,38 @@ void D3D11Renderer::Present(const Frame& frame)
     if (cbStatsEvery && m_presented % cbStatsEvery == 0)
     {
         const CbStats& c = g_cbStats;
-        RuntimeLog("[cb] present %llu: vs %llu/%llu ps %llu/%llu shared %llu/%llu (uploads/binds) memory %llu uploads %llu KB; "
-            "per present: shared %.3f ms, memory %.3f ms\n", m_presented,
+        RuntimeLog("[cb] present %llu: vs %llu/%llu ps %llu/%llu shared %llu/%llu (uploads/binds) memory %llu uploads %llu KB "
+            "(%llu maps, %llu copies, %llu fallbacks), %llu state binds skipped; per present: shared %.3f ms, memory %.3f ms\n", m_presented,
             c.aluUploads[0], c.aluBinds[0], c.aluUploads[1], c.aluBinds[1], c.sharedUploads, c.sharedBinds, c.memUploads, c.memBytes >> 10,
-            c.sharedNs / 1e6 / cbStatsEvery, c.memNs / 1e6 / cbStatsEvery);
+            c.memMaps, c.memCopies, c.memFallbacks, c.stateSkips, c.sharedNs / 1e6 / cbStatsEvery, c.memNs / 1e6 / cbStatsEvery);
         g_cbStats = {};
+    }
+    // SCDA_UPLOAD_CHECK=<n>: every n presents, read r.memory back and compare every range it holds
+    // (uploadedSpans) with the CPU mirror: proves the upload ring's copies land (wraps included).
+    static const unsigned uploadCheckEvery = getenv("SCDA_UPLOAD_CHECK") ? unsigned(atoi(getenv("SCDA_UPLOAD_CHECK"))) : 0;
+    if (uploadCheckEvery && m_presented % uploadCheckEvery == 0 && m_draw && m_draw->memory)
+    {
+        DrawResources& r = *m_draw;
+        D3D11_BUFFER_DESC sd{ r.memoryBytes, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ };
+        ComPtr<ID3D11Buffer> staging;
+        D3D11_MAPPED_SUBRESOURCE map{};
+        if (SUCCEEDED(m_device->CreateBuffer(&sd, nullptr, &staging)))
+        {
+            m_context->CopyResource(staging.Get(), r.memory.Get());
+            if (SUCCEEDED(m_context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map)))
+            {
+                uint64_t bytes = 0, bad = 0;
+                for (const auto& [start, span] : r.uploadedSpans)
+                    if (span.first <= r.uploadMirror.size())
+                    {
+                        bytes += span.first - start;
+                        bad += memcmp(static_cast<const uint8_t*>(map.pData) + start, &r.uploadMirror[start], span.first - start) != 0;
+                    }
+                m_context->Unmap(staging.Get(), 0);
+                RuntimeLog("[upload] present %llu readback: %zu ranges, %llu KB, %llu differ\n", m_presented, r.uploadedSpans.size(),
+                    (unsigned long long)(bytes >> 10), (unsigned long long)bad);
+            }
+        }
     }
     if (g_traceJumpPresents > 0)
         g_traceJumpPresents--;
