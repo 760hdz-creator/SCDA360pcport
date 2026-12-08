@@ -29,7 +29,8 @@ namespace
 // SCDA_CB_STATS counters (render thread only).
 struct CbStats
 {
-    unsigned long long aluBinds[2], aluUploads[2], sharedBinds, sharedUploads;
+    unsigned long long aluBinds[2], aluUploads[2], sharedBinds, sharedUploads, memUploads, memBytes;
+    unsigned long long sharedNs, memNs; // render-thread time in the b2 upload / guest memory uploads
 };
 CbStats g_cbStats{};
 }
@@ -444,6 +445,15 @@ struct ColorTarget
 
 // Device objects for executing draws; rebuilt with the device.
 constexpr UINT kCbRingBytes = 8u << 20; // DrawResources::cbRing: ~17 MB of slices per frame on a 9000-draw scene
+// DrawResources::sharedRing: b2 slices of 1280 bytes (1264 rounded up to 256: constant offsets and
+// counts must be multiples of 16 constants). ~14 MB per frame on the Okhotsk_02 helipad.
+constexpr UINT kSharedSliceBytes = (sizeof(SharedConstants) + 255) & ~255u;
+constexpr UINT kSharedRingBytes = 16u << 20;
+static_assert(kSharedSliceBytes == 1280);
+// DrawResources::memRing: staging for guest memory uploads (~1.6 MB per frame on the Okhotsk_02
+// helipad, more while a map streams in). There, 6.2k UpdateSubresource calls took 6.2 ms per present
+// on the render thread, the ring 2.4 ms, and frames went from 39.5 to 32.6 ms (RTX 4080, native D3D11).
+constexpr UINT kMemRingBytes = 32u << 20;
 
 struct DrawResources
 {
@@ -496,6 +506,11 @@ struct DrawResources
     ComPtr<ID3D11DeviceContext1> context1;
     UINT cbRingOffset = 0;                         // bytes written in the current ring generation
     uint32_t aluLo[2] = { 0, 0 }, aluHi[2] = { 0, 0 }; // band of b0/b1 the bound window holds (hi 0 = none)
+    // b2 slices (UploadSharedSlice); null = UpdateSubresource of constants[2]. Opt-in, SCDA_SHARED_RING=1:
+    // on the Okhotsk_02 helipad (RTX 4080, native D3D11) Map + Unmap + 3 SetConstantBuffers1 cost 2.4 ms
+    // per present against 1.9 ms for UpdateSubresource, and frames took 1.6 ms longer.
+    ComPtr<ID3D11Buffer> sharedRing;
+    UINT sharedRingOffset = 0;
     ComPtr<ID3D11ShaderResourceView> white;
     // Raw view of guest physical memory from address 0 (t96); grown on demand.
     ComPtr<ID3D11Buffer> memory;
@@ -559,6 +574,15 @@ struct DrawResources
     std::unordered_map<uint64_t, uint64_t> uploaded; // range key -> Frame::Snapshot::id in the buffer
     std::map<uint32_t, std::pair<uint32_t, uint64_t>> uploadedSpans; // start -> (end, key); disjoint
     std::vector<uint8_t> uploadMirror; // SCDA_UPLOAD_CHECK: CPU copy of the buffer
+    // FlushMemoryUploads: the draw's ranges to upload (reused) and the upload ring (null = UpdateSubresource).
+    struct MemUpload
+    {
+        uint32_t physical, bytes;
+        const uint8_t* data;
+    };
+    std::vector<MemUpload> memPending;
+    ComPtr<ID3D11Buffer> memRing; // SCDA_NO_MEM_RING=1: off
+    UINT memRingPos = 0;
     std::unordered_map<uint64_t, ComPtr<ID3D11ShaderResourceView>> textures;
     // Cube textures (fetch dimension 3) by fetch constant, re-made when the faces' guest bytes change.
     struct CubeEntry
@@ -880,8 +904,15 @@ bool D3D11Renderer::CreateDrawResources()
         D3D11_BUFFER_DESC bd{ kCbRingBytes, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE };
         if (FAILED(m_device->CreateBuffer(&bd, nullptr, &r->cbRing)))
             r->cbRing.Reset();
+        D3D11_BUFFER_DESC sd{ kSharedRingBytes, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE };
+        if (!getenv("SCDA_SHARED_RING") || FAILED(m_device->CreateBuffer(&sd, nullptr, &r->sharedRing)))
+            r->sharedRing.Reset();
     }
-    RuntimeLog("[gpu] constant ring %s\n", r->cbRing ? "on" : "off");
+    D3D11_BUFFER_DESC md{ kMemRingBytes, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE };
+    if (getenv("SCDA_NO_MEM_RING") || FAILED(m_device->CreateBuffer(&md, nullptr, &r->memRing)))
+        r->memRing.Reset();
+    RuntimeLog("[gpu] constant ring %s, shared ring %s, memory upload ring %s\n", r->cbRing ? "on" : "off",
+        r->sharedRing ? "on" : "off", r->memRing ? "on" : "off");
 
     // Unsupported or unreadable textures sample opaque white.
     const uint32_t white = 0xFFFFFFFF;
@@ -1244,12 +1275,65 @@ static ID3D11DepthStencilView* DepthTargetFor(ID3D11Device* device, ID3D11Device
     return (r.depthTargets[key] = dsv).Get();
 }
 
+// The draw's guest memory ranges (memPending) into r.memory at their physical addresses. With
+// memRing: one Map of the upload ring (NO_OVERWRITE, DISCARD on wrap) holds all of them, then one
+// CopySubresourceRegion per range (GPU-ordered with the draws, like UpdateSubresource). Shaders keep
+// reading r.memory by physical address. A draw's ranges larger than the ring, or a failed Map,
+// take UpdateSubresource.
+void D3D11Renderer::FlushMemoryUploads()
+{
+    DrawResources& r = *m_draw;
+    if (r.memPending.empty() || !r.memory)
+        return;
+    UINT total = 0;
+    for (const auto& p : r.memPending)
+        total += (p.bytes + 15) & ~15u;
+    D3D11_MAPPED_SUBRESOURCE map{};
+    bool mapped = false;
+    UINT at = r.memRingPos;
+    if (r.memRing && total <= kMemRingBytes)
+    {
+        D3D11_MAP type = D3D11_MAP_WRITE_NO_OVERWRITE;
+        if (at + total > kMemRingBytes)
+        {
+            type = D3D11_MAP_WRITE_DISCARD;
+            at = 0;
+        }
+        mapped = SUCCEEDED(m_context->Map(r.memRing.Get(), 0, type, 0, &map));
+    }
+    if (!mapped)
+    {
+        for (const auto& p : r.memPending)
+        {
+            D3D11_BOX box{ p.physical, 0, 0, p.physical + p.bytes, 1, 1 };
+            m_context->UpdateSubresource(r.memory.Get(), 0, &box, p.data, 0, 0);
+        }
+        return;
+    }
+    UINT pos = at;
+    for (const auto& p : r.memPending)
+    {
+        memcpy(static_cast<uint8_t*>(map.pData) + pos, p.data, p.bytes);
+        pos += (p.bytes + 15) & ~15u;
+    }
+    m_context->Unmap(r.memRing.Get(), 0);
+    pos = at;
+    for (const auto& p : r.memPending)
+    {
+        D3D11_BOX box{ pos, 0, 0, pos + p.bytes, 1, 1 };
+        m_context->CopySubresourceRegion(r.memory.Get(), 0, p.physical, 0, 0, r.memRing.Get(), 0, &box);
+        pos += (p.bytes + 15) & ~15u;
+    }
+    r.memRingPos = pos;
+}
+
 // Guest vertex memory: uploads the snapshots the draw reads unless that version of the range is
 // already in the buffer (a range the CPU rewrote between draws is uploaded again).
 void D3D11Renderer::UploadVertexMemory(const DrawCall& d, const Frame& frame)
 {
     DrawResources& r = *m_draw;
     constexpr uint32_t kMaxMemory = 512u << 20;
+    r.memPending.clear();
     for (uint32_t index : d.memory)
     {
         if (index >= frame.memory.size())
@@ -1301,8 +1385,9 @@ void D3D11Renderer::UploadVertexMemory(const DrawCall& d, const Frame& frame)
             }
             r.memoryBytes = size;
         }
-        D3D11_BOX box{ range.physical, 0, 0, end, 1, 1 };
-        m_context->UpdateSubresource(r.memory.Get(), 0, &box, snap.Bytes().data(), 0, 0);
+        r.memPending.push_back({ range.physical, range.bytes, snap.Bytes().data() }); // FlushMemoryUploads
+        g_cbStats.memUploads++;
+        g_cbStats.memBytes += range.bytes;
         if (check)
         {
             if (r.uploadMirror.size() < r.memoryBytes)
@@ -1322,6 +1407,11 @@ void D3D11Renderer::UploadVertexMemory(const DrawCall& d, const Frame& frame)
         r.uploadedSpans[range.physical] = { end, snap.key };
         r.uploaded[snap.key] = snap.id;
     }
+    static const bool timed = getenv("SCDA_CB_STATS") != nullptr;
+    const auto t0 = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    FlushMemoryUploads();
+    if (timed)
+        g_cbStats.memNs += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
     ID3D11ShaderResourceView* mem = r.memorySrv.Get();
     m_context->VSSetShaderResources(kHlslMemorySlot, 1, &mem);
 }
@@ -1553,6 +1643,35 @@ static void AliasedClearColor(const RegisterFile& regs, float rgba[4], uint64_t 
     const uint32_t dword = (d24 << 8) | (regs[0x210D] & 0xFF);
     for (uint32_t c = 0; c < 4; c++)
         rgba[c] = float((dword >> (8 * c)) & 0xFF) / 255.0f;
+}
+
+// b2 (SharedConstants) into the next 256-byte-aligned slice of its own ring, bound to VS, PS and GS
+// (pointListGs reads b2) with a constant offset. Replaces UpdateSubresource of 1264 bytes on ~80% of
+// draws (~11k per frame on the Okhotsk_02 helipad). The ring holds nothing else: a DISCARD on wrap
+// is always followed by this write, so no other bound window can read discarded bytes.
+// False (nothing bound) when Map fails: sharedValid stays false and the next draw tries again.
+bool D3D11Renderer::UploadSharedSlice(const SharedConstants& shared)
+{
+    DrawResources& r = *m_draw;
+    UINT at = r.sharedRingOffset;
+    D3D11_MAP type = D3D11_MAP_WRITE_NO_OVERWRITE;
+    if (at + kSharedSliceBytes > kSharedRingBytes)
+    {
+        type = D3D11_MAP_WRITE_DISCARD;
+        at = 0;
+    }
+    D3D11_MAPPED_SUBRESOURCE map;
+    if (FAILED(m_context->Map(r.sharedRing.Get(), 0, type, 0, &map)))
+        return false;
+    memcpy(static_cast<uint8_t*>(map.pData) + at, &shared, sizeof shared);
+    m_context->Unmap(r.sharedRing.Get(), 0);
+    const UINT first = at / 16, num = kSharedSliceBytes / 16;
+    ID3D11Buffer* const ring = r.sharedRing.Get();
+    r.context1->VSSetConstantBuffers1(2, 1, &ring, &first, &num);
+    r.context1->PSSetConstantBuffers1(2, 1, &ring, &first, &num);
+    r.context1->GSSetConstantBuffers1(2, 1, &ring, &first, &num);
+    r.sharedRingOffset = at + kSharedSliceBytes;
+    return true;
 }
 
 // b0 (stage 0, VS) or b1 (PS): ALU constants [lo, hi) into fresh ring bytes, bound as a 256-constant
@@ -2108,9 +2227,15 @@ void D3D11Renderer::BindRegisterState(const RegisterFile& regs, uint32_t texSlot
     g_cbStats.sharedBinds++;
     if (noCbSkip || !r.sharedValid || memcmp(&shared, &r.lastShared, sizeof shared) != 0)
     {
-        m_context->UpdateSubresource(r.constants[2].Get(), 0, nullptr, &shared, 0, 0);
-        r.lastShared = shared;
-        r.sharedValid = true;
+        static const bool timed = getenv("SCDA_CB_STATS") != nullptr;
+        const auto t0 = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        if (r.sharedRing ? UploadSharedSlice(shared) : (m_context->UpdateSubresource(r.constants[2].Get(), 0, nullptr, &shared, 0, 0), true))
+        {
+            r.lastShared = shared;
+            r.sharedValid = true;
+        }
+        if (timed)
+            g_cbStats.sharedNs += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
         g_cbStats.sharedUploads++;
     }
     // Only the changed range per stage (6 x 32-slot binds per draw were ~a third of the driver time
@@ -3203,6 +3328,27 @@ void D3D11Renderer::ExecuteQuery(const OcclusionQuery& q)
             q.address, q.generation, r.activeQuery ? 1 : 0, r.pendingQueries.size(), m_lastDrawn - drawsAtBegin);
     if (!q.end)
         drawsAtBegin = m_lastDrawn;
+    // Fake counts (SetFakeOcclusionSamples): a new value is taken at a begin with no host query in
+    // flight, so a real query is never left half done. While fake: no host query, no GetData; an end
+    // writes the count now through the same WriteOcclusionResult as a real result. Nothing enters
+    // pendingQueries, so the fences after this end (ExecuteFence, later in the same replay loop on
+    // this thread) are written after it.
+    if (!q.end && !r.activeQuery && r.pendingQueries.empty() && m_fakeSamples != m_fakeSamplesWanted)
+    {
+        m_fakeSamples = m_fakeSamplesWanted;
+        RuntimeLog("[query] occlusion queries: %s (%u samples)\n", m_fakeSamples ? "fake" : "host", m_fakeSamples);
+    }
+    if (m_fakeSamples && !r.activeQuery)
+    {
+        if (q.end)
+        {
+            const bool written = Frames().VisibleWrite([&] { return WriteOcclusionResult(q.address, q.generation, m_fakeSamples); });
+            Frames().QueryAnswered();
+            if (trace)
+                RuntimeLog("[query] end %08X: fake %u %s\n", q.address, m_fakeSamples, written ? "written" : "dropped (older generation)");
+        }
+        return;
+    }
     // A begin while a query is active = a lost end (#32 signature: its marker was gone at parse time).
     static uint64_t lostEnds = 0;
     if (!q.end && r.activeQuery && (++lostEnds <= 10 || lostEnds % 1000 == 0))
@@ -3775,6 +3921,8 @@ void D3D11Renderer::Present(const Frame& frame)
         m_context->PSSetConstantBuffers(0, 3, cbs);
         m_context->GSSetConstantBuffers(0, 3, cbs); // pointListGs reads b2
         r.aluHi[0] = r.aluHi[1] = 0; // b0/b1 are the whole buffers again: the next draw binds ring windows
+        if (r.sharedRing)
+            r.sharedValid = false; // b2 is constants[2] again (never written in ring mode): the next draw binds a slice
         r.stateDirty = true;
         r.applied = 0;
         // Draws and resolves in stream order: resolve k runs before draw resolves[k].drawIndex.
@@ -3997,8 +4145,10 @@ void D3D11Renderer::Present(const Frame& frame)
     if (cbStatsEvery && m_presented % cbStatsEvery == 0)
     {
         const CbStats& c = g_cbStats;
-        RuntimeLog("[cb] present %llu: vs %llu/%llu ps %llu/%llu shared %llu/%llu (uploads/binds)\n", m_presented,
-            c.aluUploads[0], c.aluBinds[0], c.aluUploads[1], c.aluBinds[1], c.sharedUploads, c.sharedBinds);
+        RuntimeLog("[cb] present %llu: vs %llu/%llu ps %llu/%llu shared %llu/%llu (uploads/binds) memory %llu uploads %llu KB; "
+            "per present: shared %.3f ms, memory %.3f ms\n", m_presented,
+            c.aluUploads[0], c.aluBinds[0], c.aluUploads[1], c.aluBinds[1], c.sharedUploads, c.sharedBinds, c.memUploads, c.memBytes >> 10,
+            c.sharedNs / 1e6 / cbStatsEvery, c.memNs / 1e6 / cbStatsEvery);
         g_cbStats = {};
     }
     if (g_traceJumpPresents > 0)

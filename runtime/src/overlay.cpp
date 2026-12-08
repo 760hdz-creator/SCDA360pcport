@@ -124,6 +124,7 @@ void Apply(const DisplaySettings& s)
     g_renderer->SetCleanGoggles(s.cleanGoggles);
     g_renderer->SetDrawBackFaces(s.drawBackFaces);
     g_renderer->SetDynamicShadows(s.dynamicShadows);
+    g_renderer->SetFakeOcclusionSamples(s.queryOcclusionFakeSampleCount);
     SetFovOverride(float(s.fov));
 }
 

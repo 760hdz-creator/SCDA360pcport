@@ -13,6 +13,7 @@
 #include <gpu/frame_queue.h>
 
 struct DrawResources;
+struct SharedConstants;
 
 class D3D11Renderer : public Renderer
 {
@@ -57,6 +58,13 @@ public:
     // [Display] DrawBackFaces: no back-face culling for opaque, non-stencil draws.
     void SetDrawBackFaces(bool on) { m_drawBackFaces = on; }
     void SetDynamicShadows(bool on) { m_dynamicShadows = on; }
+    // [Display] QueryOcclusionFakeSampleCount (settings.h); env SCDA_QUERY_FAKE_SAMPLES wins. Taken
+    // by ExecuteQuery at a query begin with no host query active or pending.
+    void SetFakeOcclusionSamples(uint32_t samples)
+    {
+        const char* e = getenv("SCDA_QUERY_FAKE_SAMPLES");
+        m_fakeSamplesWanted = e ? uint32_t(std::min<unsigned long>(strtoul(e, nullptr, 10), 0x7FFFFFFF)) : samples;
+    }
     // Reads one texel (as RGBA8) of the last RT0 drawn or resolved (tests); 0 when unavailable.
     uint32_t ReadTargetTexel(uint32_t x, uint32_t y);
     // Post-processing of the presented frame (F1 menu): FXAA at the internal resolution, Lanczos
@@ -100,8 +108,10 @@ private:
     void WritePendingFences();
     void BindRegisterState(const RegisterFile& regs, uint32_t texSlots);
     void UploadAluSlice(uint32_t stage, uint32_t lo, uint32_t hi);
+    bool UploadSharedSlice(const SharedConstants& shared);
     void ApplyRegisterWrites(const Frame& frame, size_t end);
     void UploadVertexMemory(const DrawCall& d, const Frame& frame);
+    void FlushMemoryUploads();
     void Blit(ID3D11ShaderResourceView* source);
     // PostFx path of Blit: FXAA (source size), scaling, sharpening + ramp, through intermediate targets.
     void BlitPost(ID3D11ShaderResourceView* source);
@@ -121,6 +131,8 @@ private:
     bool m_cleanGoggles = false;
     bool m_drawBackFaces = false;
     bool m_dynamicShadows = true;
+    std::atomic<uint32_t> m_fakeSamplesWanted{ 0 }; // set from any thread
+    uint32_t m_fakeSamples = 0;                     // in use (render thread)
     uint64_t m_presented = 0;
     uint32_t m_lastDrawn = 0, m_lastSkipped = 0, m_lastResolved = 0;
     bool m_lastFrontbuffer = false;

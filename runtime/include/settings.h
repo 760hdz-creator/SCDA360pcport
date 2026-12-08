@@ -44,6 +44,11 @@ struct DisplaySettings
     // Empty = Default: the system's choice (Windows: Settings > Display > Graphics). Lowercased when
     // loaded; a name no adapter has falls back to Default.
     std::string gpu;
+    // [Display] QueryOcclusionFakeSampleCount=N (testing, no F1 entry): 0 = real host occlusion
+    // queries (default). N > 0 = no host queries; every query end answers N visible samples at once,
+    // in stream order before later fences (Xenia's query_occlusion_fake_sample_count).
+    // Env SCDA_QUERY_FAKE_SAMPLES=N overrides.
+    uint32_t queryOcclusionFakeSampleCount = 0;
 };
 
 // Internal resolution scale for an upscaling mode: the window height divided by the mode's ratio

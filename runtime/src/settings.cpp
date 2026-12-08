@@ -158,6 +158,12 @@ DisplaySettings LoadDisplaySettings(const std::filesystem::path& ini)
         }
         else if (key == "gpu")
             s.gpu = value == "default" ? "" : value;
+        else if (key == "queryocclusionfakesamplecount")
+        {
+            const long long v = atoll(value.c_str());
+            if (v >= 0 && v <= 0x7FFFFFFF)
+                s.queryOcclusionFakeSampleCount = uint32_t(v);
+        }
         else if (key == "upscaling")
         {
             for (int m = DisplaySettings::UpOff; m <= DisplaySettings::UpUltraPerformance; m++)

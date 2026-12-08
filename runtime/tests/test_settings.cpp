@@ -44,6 +44,9 @@ TEST(settings_parsed)
     CHECK(LoadDisplaySettings(Ini("[Display]\nDrawBackFaces=1\n")).drawBackFaces);
     CHECK(LoadDisplaySettings(Ini("")).dynamicShadows);
     CHECK(!LoadDisplaySettings(Ini("[Display]\nDynamicShadows=0\n")).dynamicShadows);
+    CHECK(LoadDisplaySettings(Ini("")).queryOcclusionFakeSampleCount == 0);
+    CHECK(LoadDisplaySettings(Ini("[Display]\nQueryOcclusionFakeSampleCount=100\n")).queryOcclusionFakeSampleCount == 100);
+    CHECK(LoadDisplaySettings(Ini("[Display]\nQueryOcclusionFakeSampleCount=-1\n")).queryOcclusionFakeSampleCount == 0);
     CHECK_EQ(LoadDisplaySettings(Ini("[Display]\nFOV=95\n")).fov, 95u);
     CHECK_EQ(LoadDisplaySettings(Ini("[Display]\nFOV=300\n")).fov, 75u);
     CHECK_EQ(s.scale, 2u);
