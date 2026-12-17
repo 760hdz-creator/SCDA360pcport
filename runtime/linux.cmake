@@ -51,6 +51,7 @@ set(SCDA_LINUX_SOURCES
     src/prompts.cpp
     src/platform/gdiplus_lite.cpp
     src/gpu/d3d11_renderer.cpp
+    src/gpu/scene_motion.cpp
     src/audio_trace.cpp
     src/idle_sleep.cpp
     src/menu_hooks.cpp

@@ -15,6 +15,8 @@
 struct DrawResources;
 struct SharedConstants;
 
+class SceneMotion;
+
 class D3D11Renderer : public Renderer
 {
 public:
@@ -107,6 +109,9 @@ public:
 private:
     void CreateBackBufferView();
     void SwitchPresentPath();
+    void SeeSceneDraw(const DrawCall& d);
+    void SeeSceneResolve(const Resolve& res);
+    void FrameGenInputs(ID3D11ShaderResourceView* shown, uint64_t guestFrame);
     void ReleaseAll();
     bool CreateDrawResources();
     void ExecuteDraw(const DrawCall& d, const Frame& frame);
@@ -136,6 +141,8 @@ private:
     ID3D11RenderTargetView* m_backBuffer = nullptr;
     std::atomic<int> m_pathWanted{ 0 }; // SetPresentPath
     int m_path = 0;                     // the wanted path last switched to
+    std::unique_ptr<SceneMotion> m_motion; // frame generation is on
+    ID3D11RenderTargetView* m_fgTargets[3] = {}; // picture without HUD, vectors, depth (window size)
     bool m_vulkan = false;              // the Vulkan swap chain is open (no m_swapChain then)
     std::unique_ptr<DrawResources> m_draw;
     bool m_vsync = true;

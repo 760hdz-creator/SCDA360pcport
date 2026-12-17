@@ -24,6 +24,7 @@
 #include <keybinds.h>
 #include <prompts.h>
 #include <gpu/gamma_ramp.h>
+#include <gpu/scene_motion.h>
 #include <gpu/shader_compiler.h>
 #include <gpu/xenos/translate.h>
 #include <gpu_state.h>
@@ -729,6 +730,9 @@ D3D11Renderer::D3D11Renderer() = default;
 void D3D11Renderer::ReleaseAll()
 {
     m_draw.reset();
+    m_motion.reset();
+    for (auto& t : m_fgTargets)
+        Release(t);
     Release(m_backBuffer);
 #ifdef _WIN32
     if (m_vulkan)
@@ -886,6 +890,18 @@ void D3D11Renderer::CreateBackBufferView()
     {
         if (ID3D11Texture2D* shared = vkp_backbuffer())
             m_device->CreateRenderTargetView(shared, nullptr, &m_backBuffer);
+        ID3D11Texture2D* fg[3];
+        if (vkp_fg_targets(fg))
+        {
+            for (int i = 0; i < 3; i++)
+                m_device->CreateRenderTargetView(fg[i], nullptr, &m_fgTargets[i]);
+            if (!m_motion)
+            {
+                m_motion = std::make_unique<SceneMotion>();
+                if (!m_motion->Init(m_device))
+                    m_motion.reset();
+            }
+        }
         return;
     }
 #endif
@@ -903,6 +919,9 @@ void D3D11Renderer::SwitchPresentPath()
 #ifdef _WIN32
     m_context->ClearState();
     Release(m_backBuffer);
+    m_motion.reset();
+    for (auto& t : m_fgTargets)
+        Release(t);
     if (m_vulkan)
         vkp_close();
     m_vulkan = false;
@@ -1063,6 +1082,8 @@ void D3D11Renderer::Resize(uint32_t width, uint32_t height)
     // Views must be gone (ClearState + Flush release deferred references) before ResizeBuffers.
     m_context->ClearState();
     Release(m_backBuffer);
+    for (auto& t : m_fgTargets)
+        Release(t);
     m_context->Flush();
 #ifdef _WIN32
     if (m_vulkan && !vkp_resize(width, height))
@@ -2631,6 +2652,8 @@ void D3D11Renderer::ExecuteDraw(const DrawCall& d, const Frame& frame)
         m_lastSkipped++;
         return;
     }
+    if (m_motion)
+        SeeSceneDraw(d);
     // SCDA_TRACE_POLY_OFFSET=1: each distinct VS/PS/offset/scale with polygon offset enabled, once.
     static const bool tracePoly = getenv("SCDA_TRACE_POLY_OFFSET") != nullptr;
     if (tracePoly && (r.regs[0x2205] & 0x1800))
@@ -3438,6 +3461,22 @@ void D3D11Renderer::ExecuteDraw(const DrawCall& d, const Frame& frame)
     else
         m_context->Draw(d.indexCount, autoOffset);
     m_lastDrawn++;
+    // SCDA_DUMP_VSC=<first>,<count> (debug): per executed draw of those guest frames one record in scda_vsc.bin:
+    // frame, draw, VS and PS hash, registers 0x2000-0x23FF, VS constants c0-c255 (finding the camera).
+    static unsigned long long vscFirst = 0, vscCount = 0;
+    static const bool vscOn = getenv("SCDA_DUMP_VSC") && sscanf(getenv("SCDA_DUMP_VSC"), "%llu,%llu", &vscFirst, &vscCount) == 2;
+    if (vscOn && frame.stats.frame >= vscFirst && frame.stats.frame < vscFirst + vscCount)
+    {
+        static FILE* f = fopen("scda_vsc.bin", "wb");
+        const uint64_t head[4] = { frame.stats.frame, m_lastDrawn - 1, d.vs ? d.vs->hash : 0, d.ps ? d.ps->hash : 0 };
+        if (f)
+        {
+            fwrite(head, sizeof(head), 1, f);
+            fwrite(r.regs.Data() + 0x2000, 4, 0x400, f);
+            fwrite(r.regs.Data() + 0x4000, 4, 0x400, f);
+            fflush(f);
+        }
+    }
     // SCDA_TRACE_FRAME_DRAWS=<present> (debug): every executed draw of that present (gaps in the
     // index = skipped draws). Compare a good and a bad frame of a flickering scene.
     static unsigned long long fdPresent = 0;
@@ -3710,8 +3749,126 @@ void D3D11Renderer::PollQueries()
     WritePendingFences();
 }
 
+// Frame generation: what this draw says about the scene (before it runs).
+void D3D11Renderer::SeeSceneDraw(const DrawCall& d)
+{
+    DrawResources& r = *m_draw;
+    const uint32_t surface = r.regs[kRegRbSurfaceInfo];
+    if ((surface & 0x3FFF) != SceneMotion::kWidth || (r.regs[0x2206] & 0xF) != 0xF) // full width, viewport transform on
+        return;
+    if (d.vs->hash == 0xb1b1d377476e298bull && d.ps->hash == 0x500e2327155a4162ull) // half a pixel off (D3D9 pixel centres)
+        m_motion->SeeShiftedCopy();
+    const uint32_t depthKey = EdramDepthKey(r.regs[kRegRbDepthInfo], surface);
+    // The HUD pass: straight onto the finished picture (colour buffer 0, one sample), with its own depth buffer.
+    constexpr uint32_t kHudDepthBase = 0x2D0;
+    if (m_motion->WantsHudless() && !((surface >> 16) & 3) && !(r.regs[kRegRbColorInfo] & 0xFFF) &&
+        (r.regs[kRegRbDepthInfo] & 0xFFF) == kHudDepthBase && (r.regs[0x2104] & 0xF))
+    {
+        if (ColorTarget* t = ColorTargetFor(m_device, m_context, r, EdramColorKey(r.regs[kRegRbColorInfo], surface)))
+            m_motion->SeeHudless(m_context, t->texture.Get(), TargetScale(r, EdramSurfaceLayout(surface).samplePitch));
+        return;
+    }
+    const float xScale = std::bit_cast<float>(r.regs[0x210F]), yScale = std::bit_cast<float>(r.regs[0x2111]);
+    if ((r.regs[0x2200] & 2) && xScale == 640.0f && std::abs(yScale) == 360.0f) // depth test, the whole screen
+        m_motion->SeeDraw(reinterpret_cast<const float*>(r.regs.Data() + kRegAluConstants), depthKey);
+}
+
+// Frame generation: the colour resolve at the end of a scene tile, its depth is finished.
+void D3D11Renderer::SeeSceneResolve(const Resolve& res)
+{
+    DrawResources& r = *m_draw;
+    const uint32_t key = EdramDepthKey(res.depthInfo, res.surfaceInfo);
+    if (!m_motion->WantsDepth(key) || ResolveWidth(res) != SceneMotion::kWidth || ResolveFromDepth(res))
+        return;
+    auto it = r.depthTargets.find(key);
+    ComPtr<ID3D11Resource> resource;
+    ComPtr<ID3D11Texture2D> texture;
+    if (it == r.depthTargets.end())
+        return;
+    it->second->GetResource(&resource);
+    if (FAILED(resource.As(&texture)))
+        return;
+    const SurfaceLayout layout = EdramSurfaceLayout(res.surfaceInfo);
+    const int32_t y = -(int32_t(r.regs[kRegPaScWindowOffset] << 1) >> 17); // the tile's first screen row
+    m_motion->SeeDepth(m_context, texture.Get(), layout.samplesX, layout.samplesY, TargetScale(r, layout.samplePitch), uint32_t(std::max(y, 0)),
+        res.hasRect ? uint32_t(std::max(res.rect[3], 0)) : ResolveHeight(res));
+}
+
+// Frame generation: the window-sized pictures it reads, for the frame about to be presented.
+void D3D11Renderer::FrameGenInputs(ID3D11ShaderResourceView* shown, uint64_t guestFrame)
+{
+#ifdef _WIN32
+    if (!shown || !m_motion->Ready() || !m_fgTargets[0] || !m_fgTargets[1] || !m_fgTargets[2])
+        return;
+    // The state of a full-screen pass: Blit's.
+    ID3D11RenderTargetView* window = std::exchange(m_backBuffer, m_fgTargets[0]);
+    Blit(shown);
+    m_context->OMSetDepthStencilState(nullptr, 0);
+    Blit(m_motion->Hudless(m_context));
+    m_backBuffer = window;
+    D3D11_VIEWPORT vp{ 0, 0, float(m_width), float(m_height), 0, 1 };
+    m_context->RSSetViewports(1, &vp);
+    m_context->OMSetDepthStencilState(nullptr, 0);
+    bool reset = false;
+    m_motion->DrawVectors(m_context, m_fgTargets[1], m_fgTargets[2], m_width, m_height, reset); // Blit's vertex shader
+    m_draw->bound = false;
+    const SceneCamera camera = m_motion->Camera();
+    const CameraShape shape = ShapeOf(camera);
+    VkpScene s{};
+    s.ok = 1;
+    s.reset = reset;
+    for (int i = 0; i < 3; i++)
+        s.R[i] = shape.right[i], s.R[3 + i] = shape.up[i], s.R[6 + i] = -shape.forward[i], s.eye[i] = camera.eye[i];
+    s.znear = shape.nearPlane;
+    s.zfar = shape.farPlane;
+    s.fov = shape.fovY;
+    vkp_fg_scene(&s);
+    // SCDA_FG_DUMP=<guest frame>: scda_fg_<n>_{hud,mv,z,win}.raw of that present and the next (debug, window size; mv is RG16F).
+    static const uint64_t dumpAt = getenv("SCDA_FG_DUMP") ? strtoull(getenv("SCDA_FG_DUMP"), nullptr, 10) : 0;
+    static int dumped = 0;
+    if (dumpAt && guestFrame >= dumpAt && dumped < 2)
+    {
+        Blit(shown);
+        ID3D11RenderTargetView* views[4] = { m_fgTargets[0], m_fgTargets[1], m_fgTargets[2], m_backBuffer };
+        static const char* const names[4] = { "hud", "mv", "z", "win" };
+        for (int i = 0; i < 4; i++)
+        {
+            ComPtr<ID3D11Resource> res;
+            ComPtr<ID3D11Texture2D> tex, staging;
+            views[i]->GetResource(&res);
+            res.As(&tex);
+            D3D11_TEXTURE2D_DESC td;
+            tex->GetDesc(&td);
+            td.Usage = D3D11_USAGE_STAGING;
+            td.BindFlags = td.MiscFlags = 0;
+            td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            D3D11_MAPPED_SUBRESOURCE map;
+            if (FAILED(m_device->CreateTexture2D(&td, nullptr, &staging)))
+                continue;
+            m_context->CopyResource(staging.Get(), tex.Get());
+            if (FAILED(m_context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map)))
+                continue;
+            if (FILE* f = fopen(("scda_fg_" + std::to_string(dumped) + "_" + names[i] + ".raw").c_str(), "wb"))
+            {
+                for (uint32_t y = 0; y < td.Height; y++)
+                    fwrite(static_cast<const uint8_t*>(map.pData) + size_t(y) * map.RowPitch, 4, td.Width, f);
+                fclose(f);
+            }
+            m_context->Unmap(staging.Get(), 0);
+        }
+        dumped++;
+    }
+    static uint32_t told;
+    if (told++ % 600 == 0)
+        RuntimeLog("[motion] present %llu: eye %.1f %.1f %.1f near %.2f far %.0f fov %.1f reset %d\n", (unsigned long long)m_presented, s.eye[0],
+            s.eye[1], s.eye[2], s.znear, s.zfar, s.fov * 57.29578f, s.reset);
+#endif
+}
+
 void D3D11Renderer::ExecuteResolve(const Resolve& res)
 {
+    if (m_motion)
+        SeeSceneResolve(res);
     DrawResources& r = *m_draw;
     ColorTarget* source = ColorTargetFor(m_device, m_context, r, EdramColorKey(res.colorInfo, res.surfaceInfo));
     if (TraceResolveFrame(m_presented))
@@ -4110,6 +4267,8 @@ void D3D11Renderer::Present(const Frame& frame)
     {
         m_lastDrawn = m_lastSkipped = m_lastResolved = 0;
         g_frameDrawBase = 0;
+        if (m_motion)
+            m_motion->BeginFrame();
     }
     countedFrame = frame.stats.frame;
     m_lastFrontbuffer = false;
@@ -4368,6 +4527,8 @@ void D3D11Renderer::Present(const Frame& frame)
             }
             lastLuma = std::move(luma);
         }
+        if (m_motion)
+            FrameGenInputs(shownSrv, frame.stats.frame);
         if (shownSrv)
             Blit(shownSrv);
         else
@@ -4403,7 +4564,11 @@ void D3D11Renderer::Present(const Frame& frame)
         m_context->OMSetRenderTargets(0, nullptr, nullptr); // Vulkan reads the back buffer now
         if (m_draw)
             m_draw->bound = false;
-        if (!vkp_present())
+        const bool heldBack = vkp_fg_mid(); // test: the next frame moves from the one before this
+        const bool shown = vkp_present() != 0;
+        if (m_motion && !heldBack)
+            m_motion->EndFrame();
+        if (!shown)
         {
             RuntimeLog("[d3d11] Vulkan present failed: back to DXGI\n");
             m_pathWanted = 0;
