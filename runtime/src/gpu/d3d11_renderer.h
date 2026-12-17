@@ -86,6 +86,13 @@ public:
     void SetScale(uint32_t scale) { m_pendingScale = scale; }
     uint32_t Scale() const { return m_scale; }
     void SetVsync(bool on) { m_vsync = on; }
+    // How the window image is shown, from the next frame on: 0 = DXGI, 1 = through Vulkan (gpu/fg/, tests),
+    // 2 = Vulkan with FSR 3 frame generation. Falls back to DXGI. Env SCDA_FG wins. Windows only.
+    void SetPresentPath(int path)
+    {
+        const char* e = getenv("SCDA_FG");
+        m_pathWanted = e ? atoi(e) : path;
+    }
     void SetAnisotropy(uint32_t anisotropy);
     uint32_t Width() const { return m_width; }
     uint32_t Height() const { return m_height; }
@@ -99,6 +106,7 @@ public:
 
 private:
     void CreateBackBufferView();
+    void SwitchPresentPath();
     void ReleaseAll();
     bool CreateDrawResources();
     void ExecuteDraw(const DrawCall& d, const Frame& frame);
@@ -126,6 +134,9 @@ private:
     ID3D11DeviceContext* m_context = nullptr;
     IDXGISwapChain* m_swapChain = nullptr;
     ID3D11RenderTargetView* m_backBuffer = nullptr;
+    std::atomic<int> m_pathWanted{ 0 }; // SetPresentPath
+    int m_path = 0;                     // the wanted path last switched to
+    bool m_vulkan = false;              // the Vulkan swap chain is open (no m_swapChain then)
     std::unique_ptr<DrawResources> m_draw;
     bool m_vsync = true;
     uint32_t m_scale = 1, m_anisotropy = 1;

@@ -28,6 +28,20 @@
 #include <gpu/xenos/translate.h>
 #include <gpu_state.h>
 #include <runtime.h>
+#ifdef _WIN32
+#include <cstdarg>
+#include <gpu/fg/vk_present.h>
+
+extern "C" void FgLog(const char* format, ...) // gpu/fg/fg_log.h
+{
+    char line[1024];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(line, sizeof(line), format, args);
+    va_end(args);
+    RuntimeLog("%s", line);
+}
+#endif
 
 namespace
 {
@@ -716,6 +730,13 @@ void D3D11Renderer::ReleaseAll()
 {
     m_draw.reset();
     Release(m_backBuffer);
+#ifdef _WIN32
+    if (m_vulkan)
+        vkp_close();
+    vkd_close();
+#endif
+    m_vulkan = false;
+    m_path = 0;
     Release(m_swapChain);
     Release(m_context);
     Release(m_device);
@@ -769,16 +790,8 @@ std::vector<std::string> D3D11Renderer::GpuNames()
     return names;
 }
 
-bool D3D11Renderer::Init(HWND hwnd, uint32_t width, uint32_t height, bool vsync, uint32_t scale, uint32_t anisotropy,
-                         const std::string& gpu)
+static DXGI_SWAP_CHAIN_DESC SwapChainDesc(HWND hwnd, uint32_t width, uint32_t height)
 {
-    m_scale = std::clamp<uint32_t>(scale, 1, 4);
-    m_anisotropy = std::clamp<uint32_t>(anisotropy, 1, 16);
-    RuntimeLog("[d3d11] internal resolution %ux%u (scale %u)\n", kTargetWidth * m_scale, 720 * m_scale, m_scale);
-    m_vsync = vsync;
-    m_hwnd = hwnd;
-    m_width = width;
-    m_height = height;
     DXGI_SWAP_CHAIN_DESC sd{};
     sd.BufferCount = 2;
     sd.BufferDesc.Width = width;
@@ -789,6 +802,21 @@ bool D3D11Renderer::Init(HWND hwnd, uint32_t width, uint32_t height, bool vsync,
     sd.SampleDesc.Count = 1;
     sd.Windowed = TRUE;
     sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    return sd;
+}
+
+bool D3D11Renderer::Init(HWND hwnd, uint32_t width, uint32_t height, bool vsync, uint32_t scale, uint32_t anisotropy,
+                         const std::string& gpu)
+{
+    SetPresentPath(m_pathWanted); // SCDA_FG
+    m_scale = std::clamp<uint32_t>(scale, 1, 4);
+    m_anisotropy = std::clamp<uint32_t>(anisotropy, 1, 16);
+    RuntimeLog("[d3d11] internal resolution %ux%u (scale %u)\n", kTargetWidth * m_scale, 720 * m_scale, m_scale);
+    m_vsync = vsync;
+    m_hwnd = hwnd;
+    m_width = width;
+    m_height = height;
+    DXGI_SWAP_CHAIN_DESC sd = SwapChainDesc(hwnd, width, height);
     D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     // SCDA_D3D_DEBUG=1: debug layer; its messages go to the runtime log after each frame.
     UINT flags = getenv("SCDA_D3D_DEBUG") ? D3D11_CREATE_DEVICE_DEBUG : 0;
@@ -853,11 +881,57 @@ bool D3D11Renderer::Init(HWND hwnd, uint32_t width, uint32_t height, bool vsync,
 void D3D11Renderer::CreateBackBufferView()
 {
     ID3D11Texture2D* tex = nullptr;
-    if (SUCCEEDED(m_swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&tex)))
+#ifdef _WIN32
+    if (m_vulkan)
+    {
+        if (ID3D11Texture2D* shared = vkp_backbuffer())
+            m_device->CreateRenderTargetView(shared, nullptr, &m_backBuffer);
+        return;
+    }
+#endif
+    if (m_swapChain && SUCCEEDED(m_swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&tex)))
     {
         m_device->CreateRenderTargetView(tex, nullptr, &m_backBuffer);
         tex->Release();
     }
+}
+
+// Opens the wanted present path. A window can have one swap chain at a time: the DXGI one goes first.
+void D3D11Renderer::SwitchPresentPath()
+{
+    m_path = m_pathWanted;
+#ifdef _WIN32
+    m_context->ClearState();
+    Release(m_backBuffer);
+    if (m_vulkan)
+        vkp_close();
+    m_vulkan = false;
+    Release(m_swapChain);
+    m_context->Flush(); // the flip model swap chain is only gone after this
+    if (m_path > 0)
+        m_vulkan = vkp_open(m_device, m_context, m_hwnd, m_width, m_height, m_vsync, m_path == 2) != 0;
+    if (!m_vulkan)
+    {
+        IDXGIDevice* dxgi = nullptr;
+        IDXGIAdapter* adapter = nullptr;
+        IDXGIFactory* factory = nullptr;
+        DXGI_SWAP_CHAIN_DESC sd = SwapChainDesc(m_hwnd, m_width, m_height);
+        HRESULT hr = m_device->QueryInterface(__uuidof(IDXGIDevice), (void**)&dxgi);
+        if (SUCCEEDED(hr))
+            hr = dxgi->GetAdapter(&adapter);
+        if (SUCCEEDED(hr))
+            hr = adapter->GetParent(__uuidof(IDXGIFactory), (void**)&factory);
+        if (SUCCEEDED(hr))
+            hr = factory->CreateSwapChain(m_device, &sd, &m_swapChain);
+        Release(factory);
+        Release(adapter);
+        Release(dxgi);
+        if (FAILED(hr))
+            RuntimeLog("[d3d11] DXGI swap chain failed (0x%08X)\n", unsigned(hr));
+    }
+    RuntimeLog("[d3d11] present path %d: %s\n", m_path, m_vulkan ? "Vulkan" : "DXGI");
+    CreateBackBufferView();
+#endif
 }
 
 bool D3D11Renderer::CreateDrawResources()
@@ -982,7 +1056,7 @@ bool D3D11Renderer::CreateDrawResources()
 
 void D3D11Renderer::Resize(uint32_t width, uint32_t height)
 {
-    if (!m_swapChain || !width || !height)
+    if ((!m_swapChain && !m_vulkan) || !width || !height)
         return;
     m_width = width;
     m_height = height;
@@ -990,7 +1064,17 @@ void D3D11Renderer::Resize(uint32_t width, uint32_t height)
     m_context->ClearState();
     Release(m_backBuffer);
     m_context->Flush();
-    if (FAILED(m_swapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0)))
+#ifdef _WIN32
+    if (m_vulkan && !vkp_resize(width, height))
+    {
+        vkp_close();
+        m_vulkan = false;
+        m_pathWanted = 0;
+        SwitchPresentPath();
+        return;
+    }
+#endif
+    if (!m_vulkan && FAILED(m_swapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0)))
         printf("[d3d11] ResizeBuffers failed\n");
     CreateBackBufferView();
 }
@@ -4017,6 +4101,8 @@ void D3D11Renderer::Present(const Frame& frame)
         if (!m_hwnd || !Init(m_hwnd, m_width, m_height, m_vsync, m_scale, m_anisotropy))
             return;
     }
+    if (m_path != m_pathWanted)
+        SwitchPresentPath();
     // Counters cover the whole guest frame: its partial Frames plus the rest.
     // (A partial whose rest was dropped starts a new count: the next Frame has another number.)
     static uint64_t countedFrame = ~0ull;
@@ -4309,7 +4395,24 @@ void D3D11Renderer::Present(const Frame& frame)
             Dump(m_backDumpPath, tex.Get());
         m_backDumpPath.clear();
     }
-    HRESULT hr = m_swapChain->Present(m_vsync ? 1 : 0, 0);
+    HRESULT hr = S_OK;
+#ifdef _WIN32
+    if (m_vulkan)
+    {
+        vkp_vsync(m_vsync);
+        m_context->OMSetRenderTargets(0, nullptr, nullptr); // Vulkan reads the back buffer now
+        if (m_draw)
+            m_draw->bound = false;
+        if (!vkp_present())
+        {
+            RuntimeLog("[d3d11] Vulkan present failed: back to DXGI\n");
+            m_pathWanted = 0;
+        }
+        hr = m_device->GetDeviceRemovedReason();
+    }
+    else
+#endif
+        hr = m_swapChain->Present(m_vsync ? 1 : 0, 0);
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
     {
         printf("[d3d11] device lost (0x%08lX, reason 0x%08lX): recreating\n", (unsigned long)hr, (unsigned long)m_device->GetDeviceRemovedReason());
@@ -4408,6 +4511,8 @@ static uint32_t TexelToRgba8(DXGI_FORMAT format, const uint8_t* p)
     case DXGI_FORMAT_R32G32_FLOAT:
         memcpy(c, p, 8);
         break;
+    case DXGI_FORMAT_B8G8R8A8_UNORM: // the Vulkan path's back buffer
+        return p[2] | (p[1] << 8) | (p[0] << 16) | (uint32_t(p[3]) << 24);
     case DXGI_FORMAT_R10G10B10A2_UNORM:
     {
         uint32_t t;
@@ -4435,6 +4540,7 @@ static std::vector<uint32_t> ReadTarget(ID3D11Device* device, ID3D11DeviceContex
     td.Usage = D3D11_USAGE_STAGING;
     td.BindFlags = 0;
     td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    td.MiscFlags = 0; // the Vulkan path's back buffer is a shared texture
     ComPtr<ID3D11Texture2D> staging;
     std::vector<uint32_t> out;
     if (FAILED(device->CreateTexture2D(&td, nullptr, &staging)))
