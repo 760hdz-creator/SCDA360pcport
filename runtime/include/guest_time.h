@@ -5,7 +5,11 @@
 // Writes InterruptTime (100 ns since start) @0, SystemTime (FILETIME) @8, TickCount (ms) @0x10.
 void UpdateTimeStampBundle(uint32_t bundle);
 
-// Recompiled mftb reads the host TSC: its frequency, calibrated once against QPC.
+// Recompiled mftb: host TSC ticks since launch. A console's timebase starts at power-on, and the title
+// keeps engine time in 32-bit floats: with the raw TSC a long PC uptime made frame deltas 0.
+uint64_t GuestTimebase();
+
+// Its frequency (the host TSC's), calibrated once against QPC.
 uint64_t TimebaseFrequency();
 
 // Updates the KeTimeStampBundle data import every millisecond.

@@ -20,13 +20,24 @@ TEST(timestamp_bundle_advances)
     CHECK(s0 > 116444736000000000ull);                 // after 1970 as a FILETIME
 }
 
-// mftb is the host TSC in recompiled code: the reported frequency must match it.
+// mftb is GuestTimebase() in recompiled code: the reported frequency must match it.
 TEST(performance_frequency_matches_timebase)
 {
     uint64_t f = TimebaseFrequency();
-    uint64_t t0 = __rdtsc();
+    uint64_t t0 = GuestTimebase();
     Sleep(100);
-    uint64_t ticks = __rdtsc() - t0;
+    uint64_t ticks = GuestTimebase() - t0;
     double seconds = double(ticks) / double(f);
     CHECK(seconds > 0.08 && seconds < 0.15);
+}
+
+// The title keeps engine time in 32-bit floats and divides by frame deltas: the timebase must start
+// near 0 at launch, not at the PC's uptime (GitLab #42: 272993 s has 31 ms float steps -> dt 0 -> NaN).
+TEST(guest_timebase_starts_at_launch)
+{
+    const double seconds = double(GuestTimebase()) / double(TimebaseFrequency());
+    CHECK(seconds >= 0.0 && seconds < 600.0);
+    const uint64_t t0 = GuestTimebase();
+    Sleep(5);
+    CHECK(GuestTimebase() > t0);
 }

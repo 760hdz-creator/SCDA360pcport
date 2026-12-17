@@ -30,6 +30,10 @@ void UpdateTimeStampBundle(uint32_t bundle)
     GuestStore32(bundle + 0x10, uint32_t(interrupt100ns / 10000));
 }
 
+static const uint64_t g_timebaseStart = __rdtsc();
+
+uint64_t GuestTimebase() { return __rdtsc() - g_timebaseStart; }
+
 uint64_t TimebaseFrequency()
 {
     static uint64_t freq = []

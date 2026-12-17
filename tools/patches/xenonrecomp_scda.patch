@@ -15,7 +15,7 @@ index 34add40..df946cc 100644
                      {
                          // right block's just going to return
 diff --git a/XenonRecomp/recompiler.cpp b/XenonRecomp/recompiler.cpp
-index fa91527..894b401 100644
+index fa91527..e8ec850 100644
 --- a/XenonRecomp/recompiler.cpp
 +++ b/XenonRecomp/recompiler.cpp
 @@ -609,7 +609,8 @@ bool Recompiler::Recompile(
@@ -28,6 +28,15 @@ index fa91527..894b401 100644
  
              for (size_t i = 0; i < switchTable->second.labels.size(); i++)
              {
+@@ -1260,7 +1261,7 @@ bool Recompiler::Recompile(
+         break;
+ 
+     case PPC_INST_MFTB:
+-        println("\t{}.u64 = __rdtsc();", r(insn.operands[0]));
++        println("\t{}.u64 = GuestTimebase();", r(insn.operands[0]));
+         break;
+ 
+     case PPC_INST_MR:
 @@ -1769,6 +1770,7 @@ bool Recompiler::Recompile(
          println("\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_and_si128(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_load_si128((simde__m128i*){}.u8)));", v(insn.operands[0]), v(insn.operands[1]), v(insn.operands[2]));
          break;
@@ -234,3 +243,15 @@ index fa91527..894b401 100644
      case PPC_INST_VUPKD3D128:
          // TODO: vectorize somehow?
          // NOTE: handling vector reversal here too
+diff --git a/XenonUtils/ppc_context.h b/XenonUtils/ppc_context.h
+index 31a86cd..d8188f6 100644
+--- a/XenonUtils/ppc_context.h
++++ b/XenonUtils/ppc_context.h
+@@ -700,4 +700,7 @@ inline uint64_t __rdtsc()
+ #   error "Missing implementation for __rdtsc()"
+ #endif
+ 
++// mftb: provided by the runtime (host TSC ticks since launch).
++uint64_t GuestTimebase();
++
+ #endif
