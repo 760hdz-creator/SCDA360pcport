@@ -146,6 +146,14 @@ add_executable(scda
     scda.rc)
 target_include_directories(scda PRIVATE include src)
 target_link_libraries(scda PRIVATE scda_ppc scda_fg scda_imgui scda_sdl gdiplus winhttp shell32 bcrypt dbghelp winmm d3d11 dxgi d3dcompiler xinput synchronization xaudio2 scda_xma)
+# AMD's signed FSR 3 library (FidelityFX SDK 1.1.4, MIT: PrebuiltSignedDLL/amd_fidelityfx_vk.dll from
+# github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) goes into the exe. Missing: no frame generation.
+set(FFX_DLL "${SCDA_ROOT}/external/fidelityfx/amd_fidelityfx_vk.dll")
+if(EXISTS "${FFX_DLL}")
+    set_source_files_properties(scda.rc PROPERTIES COMPILE_DEFINITIONS "SCDA_FFX_DLL=\"${FFX_DLL}\"" OBJECT_DEPENDS "${FFX_DLL}")
+else()
+    message(STATUS "external/fidelityfx/amd_fidelityfx_vk.dll missing: no frame generation")
+endif()
 # Recompiled code runs on the host stack; the main guest thread recurses deeply.
 target_link_options(scda PRIVATE /STACK:0x4000000)
 target_compile_definitions(scda PRIVATE SCDA_EXPECTED_IMAGE_SHA256="${SCDA_EXPECTED_IMAGE_SHA256}" NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)

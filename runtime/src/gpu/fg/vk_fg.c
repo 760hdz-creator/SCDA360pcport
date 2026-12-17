@@ -78,9 +78,7 @@ static int private_events(HMODULE m) {
 static int load(void) {
     if (!g_vkd.ffx) return fail("VK_KHR_get_memory_requirements2", 0);
     wchar_t path[MAX_PATH + 32];
-    DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH);
-    while (n && path[n - 1] != L'\\') n--;
-    wcscpy(path + n, L"amd_fidelityfx_vk.dll");
+    if (!FgLibraryPath(path, MAX_PATH + 32)) return fail("finding amd_fidelityfx_vk.dll", 0);
     HMODULE m = LoadLibraryExW(path, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!m) return fail("loading amd_fidelityfx_vk.dll", (long)GetLastError());
     if (!private_events(m)) return fail("making the library's events private", 0);

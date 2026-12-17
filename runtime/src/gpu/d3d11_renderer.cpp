@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <tuple>
 #include <unordered_map>
@@ -41,6 +42,43 @@ extern "C" void FgLog(const char* format, ...) // gpu/fg/fg_log.h
     vsnprintf(line, sizeof(line), format, args);
     va_end(args);
     RuntimeLog("%s", line);
+}
+
+// AMD's library: beside the exe, else the copy inside the exe, written to the settings folder (an update
+// replaces scda.exe alone). Rewritten when it is not byte for byte the same.
+extern "C" int FgLibraryPath(wchar_t* path, int count)
+{
+    const wchar_t* const name = L"amd_fidelityfx_vk.dll";
+    wchar_t exe[MAX_PATH];
+    std::error_code ec;
+    std::filesystem::path file;
+    if (const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH); n && n < MAX_PATH)
+        file = std::filesystem::path(exe).parent_path() / name;
+    if (!std::filesystem::exists(file, ec))
+    {
+        HRSRC res = FindResourceW(nullptr, name, MAKEINTRESOURCEW(10)); // RT_RCDATA
+        HGLOBAL loaded = res ? LoadResource(nullptr, res) : nullptr;
+        const char* data = loaded ? static_cast<const char*>(LockResource(loaded)) : nullptr;
+        if (!data)
+            return 0;
+        const size_t bytes = SizeofResource(nullptr, res);
+        file = DefaultShaderCacheDir().parent_path() / name;
+        std::string have;
+        if (std::filesystem::file_size(file, ec) == bytes && !ec)
+            if (std::ifstream in(file, std::ios::binary); in)
+                have.assign(std::istreambuf_iterator<char>(in), {});
+        if (have.size() != bytes || memcmp(have.data(), data, bytes) != 0)
+        {
+            std::ofstream out(file, std::ios::binary | std::ios::trunc);
+            if (!out.write(data, std::streamsize(bytes)) || !out.flush())
+                return 0;
+        }
+    }
+    const std::wstring s = file.wstring();
+    if (s.size() + 1 > size_t(count))
+        return 0;
+    wcscpy_s(path, size_t(count), s.c_str());
+    return 1;
 }
 #endif
 
@@ -913,9 +951,9 @@ void D3D11Renderer::CreateBackBufferView()
 }
 
 // Opens the wanted present path. A window can have one swap chain at a time: the DXGI one goes first.
-void D3D11Renderer::SwitchPresentPath()
+void D3D11Renderer::SwitchPresentPath(int path)
 {
-    m_path = m_pathWanted;
+    m_path = path;
 #ifdef _WIN32
     m_context->ClearState();
     Release(m_backBuffer);
@@ -1090,8 +1128,8 @@ void D3D11Renderer::Resize(uint32_t width, uint32_t height)
     {
         vkp_close();
         m_vulkan = false;
-        m_pathWanted = 0;
-        SwitchPresentPath();
+        m_pathBroken = true;
+        SwitchPresentPath(0);
         return;
     }
 #endif
@@ -4258,8 +4296,15 @@ void D3D11Renderer::Present(const Frame& frame)
         if (!m_hwnd || !Init(m_hwnd, m_width, m_height, m_vsync, m_scale, m_anisotropy))
             return;
     }
-    if (m_path != m_pathWanted)
-        SwitchPresentPath();
+    int path = m_pathWanted;
+    static const uint64_t toggle = getenv("SCDA_FG_TOGGLE") ? strtoull(getenv("SCDA_FG_TOGGLE"), nullptr, 10) : 0; // test: on/off every n presents
+    if (toggle && m_presented / toggle % 2)
+        path = 0;
+    m_pathBroken = m_pathBroken && path;
+    if (m_pathBroken)
+        path = 0;
+    if (m_path != path)
+        SwitchPresentPath(path);
     // Counters cover the whole guest frame: its partial Frames plus the rest.
     // (A partial whose rest was dropped starts a new count: the next Frame has another number.)
     static uint64_t countedFrame = ~0ull;
@@ -4571,7 +4616,7 @@ void D3D11Renderer::Present(const Frame& frame)
         if (!shown)
         {
             RuntimeLog("[d3d11] Vulkan present failed: back to DXGI\n");
-            m_pathWanted = 0;
+            m_pathBroken = true;
         }
         hr = m_device->GetDeviceRemovedReason();
     }

@@ -124,6 +124,7 @@ void Apply(const DisplaySettings& s)
     g_renderer->SetCleanGoggles(s.cleanGoggles);
     g_renderer->SetDrawBackFaces(s.drawBackFaces);
     g_renderer->SetDynamicShadows(s.dynamicShadows);
+    g_renderer->SetPresentPath(s.frameGeneration ? 2 : 0);
     g_renderer->SetFakeOcclusionSamples(s.queryOcclusionFakeSampleCount);
     SetFovOverride(float(s.fov));
 }
@@ -151,6 +152,8 @@ void Save(const DisplaySettings& before, const DisplaySettings& after)
         save("DrawBackFaces", after.drawBackFaces ? "1" : "0");
     if (before.dynamicShadows != after.dynamicShadows)
         save("DynamicShadows", after.dynamicShadows ? "1" : "0");
+    if (before.frameGeneration != after.frameGeneration)
+        save("FrameGeneration", after.frameGeneration ? "1" : "0");
     if (before.antiAliasing != after.antiAliasing)
         save("AntiAliasing", AntiAliasingName(after.antiAliasing));
     if (before.sharpening != after.sharpening)
@@ -252,6 +255,14 @@ void DisplayTab(DisplaySettings& s)
     if (ImGui::Checkbox("60 FPS", &fps60))
         s.frameRate = fps60 ? 60 : 30;
     Hint("Off = 30 fps, as on the console. Game speed stays the same; the busiest scenes may not reach 60.");
+#ifdef _WIN32
+    ImGui::Checkbox("Frame generation (FSR 3)", &s.frameGeneration);
+    Hint(s.frameGeneration && !g_renderer->FrameGenerationOn()
+            ? "Not available on this PC (scda.log says why). The game runs without it."
+            : "Shows one made-up frame between every two real ones: 60 fps looks like 120. Adds a little input delay. Snow, rain "
+              "and fast characters can smear. Best with 60 FPS on and a monitor above 60 Hz: with VSync on a 60 Hz monitor the "
+              "game itself drops to 30. The FPS readout counts real frames only.");
+#endif
     ImGui::BeginDisabled(s.upscaling != DisplaySettings::UpOff);
     int scale = int(s.scale);
     const std::string label = Resolution(s.scale);

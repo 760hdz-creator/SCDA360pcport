@@ -43,6 +43,8 @@ TEST(settings_parsed)
     CHECK(s.cleanGoggles);
     CHECK(LoadDisplaySettings(Ini("[Display]\nDrawBackFaces=1\n")).drawBackFaces);
     CHECK(LoadDisplaySettings(Ini("")).dynamicShadows);
+    CHECK(!LoadDisplaySettings(Ini("")).frameGeneration); // authentic picture unless asked
+    CHECK(LoadDisplaySettings(Ini("[Display]\nFrameGeneration=1\n")).frameGeneration);
     CHECK(!LoadDisplaySettings(Ini("[Display]\nDynamicShadows=0\n")).dynamicShadows);
     CHECK(LoadDisplaySettings(Ini("")).queryOcclusionFakeSampleCount == 0);
     CHECK(LoadDisplaySettings(Ini("[Display]\nQueryOcclusionFakeSampleCount=100\n")).queryOcclusionFakeSampleCount == 100);

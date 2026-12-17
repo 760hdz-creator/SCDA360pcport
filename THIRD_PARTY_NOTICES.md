@@ -23,3 +23,14 @@ The Tekken Tag Tournament 2 PC port (https://github.com/shihabal3amri/tekken-tag
 is used as a design reference only. No code from it is included: it has no license.
 
 Splinter Cell: Double Agent is the property of Ubisoft. This project contains no game data.
+
+## AMD FidelityFX SDK 1.1.4
+
+Frame generation (`runtime/src/gpu/fg/ffx/`, headers) and AMD's signed `amd_fidelityfx_vk.dll`, which the Windows
+`scda.exe` contains. https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, copyright Advanced Micro Devices, Inc.,
+MIT license: `runtime/src/gpu/fg/ffx/LICENSE.txt`.
+
+## Vulkan headers
+
+`runtime/thirdparty/vulkan/` and `runtime/thirdparty/vk_video/`. https://github.com/KhronosGroup/Vulkan-Headers,
+copyright The Khronos Group Inc., Apache License 2.0.

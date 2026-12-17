@@ -4,4 +4,8 @@
 extern "C"
 #endif
 void FgLog(const char* format, ...);
+#ifdef __cplusplus
+extern "C"
+#endif
+int FgLibraryPath(wchar_t* path, int count); // full path of amd_fidelityfx_vk.dll; 0 = there is none
 #define LOG(...) FgLog(__VA_ARGS__)

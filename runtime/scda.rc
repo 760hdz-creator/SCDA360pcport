@@ -1,1 +1,4 @@
 1 ICON "../tools/installer/res/scda.ico"
+#ifdef SCDA_FFX_DLL
+amd_fidelityfx_vk.dll RCDATA SCDA_FFX_DLL
+#endif

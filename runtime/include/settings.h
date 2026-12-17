@@ -25,6 +25,8 @@ struct DisplaySettings
     bool drawBackFaces = false;
     // Dynamic (shadow-mapped) shadows ([Display] DynamicShadows=0 turns them off; lights stay on).
     bool dynamicShadows = true;
+    // FSR 3 frame generation, Windows only ([Display] FrameGeneration=1): one made frame between every two.
+    bool frameGeneration = false;
     // Field of view in degrees ([Display] FOV=60..110). 75 is the game's own (nothing is changed).
     uint32_t fov = 75;
     // Post-processing on the presented frame (F1 menu, Graphics). Defaults leave the image as the

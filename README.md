@@ -249,6 +249,7 @@ Anisotropy=16
 Mode=borderless
 VSync=1
 FrameRate=30
+FrameGeneration=0
 CleanGoggles=0
 AntiAliasing=Off
 Sharpening=0
@@ -279,6 +280,9 @@ AutoInstall=0
 - `Anisotropy` (1-16): keeps floors and walls sharp when you look at them at an angle.
 - `Mode`: `windowed`, `borderless` or `fullscreen`.
 - `FrameRate`: `30` (as on the console) or `60`. Also in F1 > Display ("60 FPS").
+- `FrameGeneration=1` (Windows): AMD FSR 3 shows one made-up frame between every two real ones, so 60 fps looks like
+  120. Also in F1 > Display. It adds a little input delay, and snow, rain or fast characters can smear. Use it with a
+  monitor above 60 Hz.
 - `CleanGoggles=1`: no scanlines or noise in the goggle views.
 - `FOV` (60-110): field of view.
 - `Brightness`, `Gamma` (0.5-2.0, 1.0 = as on the console): `Gamma` above 1 makes dark areas easier to see.
