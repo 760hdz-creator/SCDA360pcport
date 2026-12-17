@@ -309,8 +309,33 @@ public:
                 m_persistTouched[m_next % kPersistBuckets].push_back(key);
                 statKeepCmp++; statKeepCmpBytes += bytes;
                 const auto& last = p->second.snapshot.Bytes();
-                if (last.size() == bytes && !memcmp(last.data(), data, bytes))
+                // Static geometry: unchanged for kSnapStableFrames frames = sampled (SnapshotProbeEqual) instead of
+                // compared in full, except every kSnapFullEvery frames (staggered by key). Comparing it all took a
+                // quarter of the CP thread on newyork_02. SCDA_SNAP_FULL=1: always in full.
+                // shortcut: a CPU write outside the sampled bytes shows up to kSnapFullEvery frames late.
+                static const bool full = getenv("SCDA_SNAP_FULL") != nullptr;
+                const bool probe = !full && bytes > 2048 && p->second.stable >= kSnapStableFrames &&
+                    (m_next + (key * 0x9E3779B97F4A7C15ull >> 32)) % kSnapFullEvery != 0;
+                if (last.size() == bytes && (probe ? SnapshotProbeEqual(last.data(), data, bytes) : !memcmp(last.data(), data, bytes)))
                 {
+                    p->second.stable++;
+                    // SCDA_SNAP_CHECK=1: compare sampled ranges in full too and log what sampling missed.
+                    static const bool check = getenv("SCDA_SNAP_CHECK") != nullptr;
+                    if (check && probe)
+                    {
+                        static uint64_t probed = 0, missed = 0;
+                        const bool miss = memcmp(last.data(), data, bytes) != 0;
+                        if (miss && ++missed <= 20)
+                            {
+                            uint32_t n = 0, first = 0, end = 0;
+                            for (uint32_t i = 0; i < bytes; i++)
+                                if (last[i] != data[i]) { if (!n++) first = i; end = i + 1; }
+                            RuntimeLog("[snap] MISS frame %llu range %016llx stable %u: %u of %u bytes differ, %u..%u\n", (unsigned long long)m_next,
+                                (unsigned long long)key, p->second.stable, n, bytes, first, end);
+                        }
+                        if (++probed % 100000 == 0)
+                            RuntimeLog("[snap] %llu sampled, %llu missed\n", (unsigned long long)probed, (unsigned long long)missed);
+                    }
                     m_open.memory.push_back(p->second.snapshot);
                     return it->second.index;
                 }
@@ -627,7 +652,17 @@ private:
     {
         Frame::Snapshot snapshot;
         uint64_t lastFrame; // m_next when last used: unused for kPersistFrames = dropped
+        uint32_t stable = 0; // frames in a row the bytes were found unchanged
     };
+    static constexpr uint32_t kSnapStableFrames = 300, kSnapFullEvery = 8;
+    // 64 bytes of every KB, and the last 64.
+    static bool SnapshotProbeEqual(const uint8_t* a, const uint8_t* b, uint32_t bytes)
+    {
+        for (uint32_t i = 0; i + 64 <= bytes; i += 1024)
+            if (memcmp(a + i, b + i, 64))
+                return false;
+        return !memcmp(a + bytes - 64, b + bytes - 64, 64);
+    }
     static constexpr uint64_t kPersistFrames = 30, kPersistBuckets = kPersistFrames + 2;
     std::vector<uint64_t> m_persistTouched[kPersistBuckets]; // keys stamped with lastFrame = index (mod kPersistBuckets)
     std::unordered_map<uint64_t, Persisted> m_persist; // range key -> its latest copy, across frames

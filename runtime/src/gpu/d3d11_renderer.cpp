@@ -1,5 +1,9 @@
 #include <algorithm>
 #include <array>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <thread>
 #include <bit>
 #include <atomic>
 #include <set>
@@ -645,8 +649,12 @@ struct DrawResources
         uint64_t iconFor = 0;
         // Guest bytes of level 0, 1, ...: fixed by the fetch constant (the key), so computed once.
         std::vector<uint32_t> levelBytes;
+        const uint8_t* guest = nullptr; // level 0 in guest memory when last found readable
+        uint64_t probeFor = 0;          // present the helper's probe (probeBatch->out[probeAt]) is for
+        uint32_t probeAt = 0;
     };
     std::unordered_map<uint64_t, CachedTexture> textureCache;
+    std::shared_ptr<struct ProbeBatch> probeBatch;
     // Register state replayed from Frame::regWrites; applied = writes of the current frame done.
     RegisterFile regs;
     size_t applied = 0;
@@ -1223,6 +1231,49 @@ static uint64_t ProbeBytes(const uint8_t* p, size_t n)
 }
 
 constexpr uint32_t kTexStableFrames = 4, kTexFullEvery = 16;
+
+// ProbeBytes of the textures the last present used, computed for the next one on a helper thread (the probes were
+// ~9% of the renderer's time on newyork_02). out[i] = 0: not done yet, the renderer probes that one itself.
+// shortcut: a probe may be up to one present older than the draw. SCDA_NO_PROBE_THREAD=1: probe on the renderer.
+struct ProbeBatch
+{
+    std::vector<std::pair<const uint8_t*, uint32_t>> items;
+    std::unique_ptr<std::atomic<uint64_t>[]> out;
+};
+static void PostProbes(std::shared_ptr<ProbeBatch> batch)
+{
+    struct State
+    {
+        std::mutex mutex;
+        std::condition_variable cv;
+        std::shared_ptr<ProbeBatch> next;
+    };
+    static State* s = [] // never freed: the thread outlives the renderer
+    {
+        State* state = new State;
+        std::thread([state]
+        {
+            for (;;)
+            {
+                std::shared_ptr<ProbeBatch> b;
+                {
+                    std::unique_lock lock(state->mutex);
+                    state->cv.wait(lock, [&] { return state->next != nullptr; });
+                    b = std::move(state->next);
+                    state->next = nullptr;
+                }
+                for (size_t i = 0; i < b->items.size(); i++)
+                    b->out[i].store(ProbeBytes(b->items[i].first, b->items[i].second), std::memory_order_release);
+            }
+        }).detach();
+        return state;
+    }();
+    {
+        std::lock_guard lock(s->mutex);
+        s->next = std::move(batch);
+    }
+    s->cv.notify_one();
+}
 static struct { uint32_t probes = 0, skips = 0; uint64_t bytes = 0; } g_texHash; // SCDA_TRACE_TEXHASH counters (render thread)
 
 // The resolve's view for a w x h fetch: the whole texture, or a top-left crop copied after each resolve.
@@ -2128,7 +2179,12 @@ void D3D11Renderer::BindRegisterState(const RegisterFile& regs, uint32_t texSlot
             // SCDA_TEXHASH_COMPARE=1: always full-hash, log each change the probe alone would have missed.
             static const bool compare = getenv("SCDA_TEXHASH_COMPARE") != nullptr;
             const bool readable = GuestRangeReadable(guest, guestBytes);
-            const uint64_t probe = readable ? ProbeBytes(guest, guestBytes) : 0;
+            uint64_t probe = 0;
+            if (readable && cached.probeFor == m_presented && cached.guest == guest && r.probeBatch)
+                probe = r.probeBatch->out[cached.probeAt].load(std::memory_order_acquire);
+            if (readable && !probe)
+                probe = ProbeBytes(guest, guestBytes);
+            cached.guest = readable ? guest : nullptr;
             const bool probeOnly = cached.srv && !noCache && probe && probe == cached.probe && cached.stable >= kTexStableFrames && cached.icon < 0 &&
                 m_presented < cached.fullAt + kTexFullEvery && (m_presented + (key * 0x9E3779B97F4A7C15ull >> 32)) % kTexFullEvery != 0;
             uint64_t hash = cached.hash;
@@ -4135,6 +4191,21 @@ void D3D11Renderer::Present(const Frame& frame)
             RuntimeLog("[texhash] present %llu: %u checks, %u probe-only, %.1f MB hashed\n", m_presented, g_texHash.probes, g_texHash.skips, g_texHash.bytes / 1048576.0);
         g_texHash = {};
         r.textures.clear();
+        static const bool noProbeThread = getenv("SCDA_NO_PROBE_THREAD") != nullptr;
+        if (!noProbeThread)
+        {
+            auto batch = std::make_shared<ProbeBatch>();
+            for (auto& [key, c] : r.textureCache)
+                if (c.guest && c.lastUsed == m_presented)
+                {
+                    c.probeFor = m_presented + 1;
+                    c.probeAt = uint32_t(batch->items.size());
+                    batch->items.push_back({ c.guest, c.levelBytes[0] });
+                }
+            batch->out = std::make_unique<std::atomic<uint64_t>[]>(batch->items.size());
+            r.probeBatch = batch;
+            PostProbes(std::move(batch));
+        }
         if (m_presented % 60 == 0) // drop textures unused for ~10 s
             std::erase_if(r.textureCache, [&](auto& e) { return e.second.lastUsed + 600 < m_presented; });
         ID3D11ShaderResourceView* none[32] = {};
