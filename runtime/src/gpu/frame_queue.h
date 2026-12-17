@@ -172,6 +172,24 @@ struct Fence
 // sub_821BD930 (guest null + 12) and gameplay showed flicker (#26).
 inline std::atomic<uint32_t> g_earlyFenceAddress{ 0 };
 
+// D3D's dynamic-data ring position as of the last fence the CP parsed (SCDA_RING_RELEASE=1). Vertices, indices,
+// constants and command segments in that ring are copied or consumed at parse time, so the allocator's own wait
+// (wait_trace.cpp sub_821F33A8) may pass on this value while the fence word in guest memory, which about 34 other
+// D3D paths read, is still written by the renderer when the GPU work is really done.
+struct ParsedRing
+{
+    std::atomic<uint32_t> address{ 0 };  // guest physical address of the word, set by the first wait
+    std::atomic<uint64_t> position{ 0 }; // bit 32 = valid, low 32 bits = the word as the title would load it
+};
+inline ParsedRing g_parsedRing;
+
+// sub_821F33A8's test: the low 2 bits of the word are the ring generation, the rest the position.
+inline bool RingPositionPassed(uint32_t word, uint32_t position, uint32_t generation)
+{
+    const uint32_t behind = (generation - word) & 3;
+    return behind == 0 || (behind == 1 && position <= (word & ~3u));
+}
+
 inline void WriteFence(const Fence& f)
 {
     if (f.physical == g_earlyFenceAddress) // queued before the address was known: the CP wrote a newer value

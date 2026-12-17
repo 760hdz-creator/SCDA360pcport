@@ -31,6 +31,28 @@ PPC_FUNC(sub_821F33A8)
     static const bool early = getenv("SCDA_EARLY_FENCES") != nullptr; // opt-in, see frame_queue.h
     if (early && !g_earlyFenceAddress)
         g_earlyFenceAddress = GuestPhysical(PPC_LOAD_U32(ctx.r3.u32 + 10768) + 4);
+    static const bool release = getenv("SCDA_RING_RELEASE") != nullptr;
+    if (release)
+    {
+        const uint32_t word = GuestPhysical(PPC_LOAD_U32(ctx.r3.u32 + 10768) + 4);
+        if (g_parsedRing.address.load(std::memory_order_relaxed) != word)
+        {
+            g_parsedRing.position = 0;
+            g_parsedRing.address = word;
+        }
+        // Until the CP has parsed that far; after 5 s leave it to the title's own wait (and its hang check).
+        for (const ULONGLONG t0 = GetTickCount64(); GetTickCount64() - t0 < 5000;)
+        {
+            const uint32_t seen = GpuProgressValue();
+            const uint64_t parsed = g_parsedRing.position.load(std::memory_order_acquire);
+            if (!(parsed >> 32))
+                break;
+            if (RingPositionPassed(uint32_t(parsed), ctx.r4.u32, ctx.r5.u32))
+                return;
+            // Never accept the guest word here: its lap counter has 2 bits, and a renderer 4 laps behind looks current.
+            GpuProgressWait(seen, 1);
+        }
+    }
     TimelineEvent('a', ctx.r4.u32, ctx.r5.u32);
     TimedWait(__imp__sub_821F33A8, 0x821F33A8, ctx, base);
 }
@@ -75,4 +97,21 @@ PPC_FUNC(sub_821FA428)
         YieldProcessor();
     QueryPerformanceCounter(&now);
     lastCall = now.QuadPart;
+}
+
+// sub_8285D538(self, ?, flags) sets up (bit 0) and tears down (bit 1) the state for a batch of occlusion tests.
+// When the title's pool of 2048 queries is empty (likely with SCDA_RING_RELEASE: the title runs ahead) the first
+// test returns before its set-up, yet the batch still runs the tear-down, which then calls through a null
+// shader: skip a tear-down whose set-up never ran.
+extern "C" PPC_FUNC(__imp__sub_8285D538);
+PPC_FUNC(sub_8285D538)
+{
+    if ((ctx.r5.u32 & 3) == 2)
+    {
+        const uint32_t device = PPC_LOAD_U32(ctx.r3.u32 + 208);
+        const uint32_t effect = PPC_LOAD_U32(PPC_LOAD_U32(device + 24824));
+        if (effect && PPC_LOAD_U32(effect + 516) == 0)
+            return;
+    }
+    __imp__sub_8285D538(ctx, base);
 }

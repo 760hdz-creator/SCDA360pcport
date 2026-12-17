@@ -268,6 +268,9 @@ void CommandProcessorReset()
 
 static std::atomic<bool> g_cpThreadRunning, g_relaunchReset;
 
+// Last ring position parsed but not yet released (CP thread only), see g_parsedRing.
+static uint64_t g_ringPending;
+
 // On the CP thread (or without one): everything an old title instance left in the GPU.
 static void ResetForRelaunch()
 {
@@ -276,6 +279,9 @@ static void ResetForRelaunch()
     g_pendingWrites.clear();
     memset(g_constLogged, 0, sizeof(g_constLogged));
     g_earlyFenceAddress = 0; // the relaunched title's fence block is captured again
+    g_parsedRing.address = 0;
+    g_parsedRing.position = 0;
+    g_ringPending = 0;
     g_pendingWrites.push_back({ kRegClearAll, 0 });
     for (auto& w : g_stalledWait)
         w = 0;
@@ -337,6 +343,15 @@ static uint32_t GpuLoad(uint32_t address)
 }
 
 static bool Committed(uint32_t guest, uint32_t bytes) { return GuestRangeReadable(g_base + guest, bytes); }
+
+static void CommitRingPosition()
+{
+    if (!g_ringPending)
+        return;
+    g_parsedRing.position.store(g_ringPending, std::memory_order_release);
+    g_ringPending = 0;
+    GpuProgressSignal();
+}
 
 static bool Execute(uint32_t h, const Pm4Payload& p, int depth, CpStats& st);
 
@@ -519,6 +534,14 @@ static bool ExecutePacket(uint32_t h, const Pm4Payload& p, int depth, CpStats& s
             if (seen.insert(p(1)).second)
                 RuntimeLog("[fence] addr %08X phys %08X value %08X initiator %08X\n", p(1), GuestPhysical(p(1) & ~3u), value, p(0));
         }
+        if (GuestPhysical(p(1) & ~3u) == g_parsedRing.address.load(std::memory_order_relaxed))
+        {
+            // The fence sits inside a command segment of the same ring: hold the position until that segment is
+            // consumed, so the title cannot reuse the packets after the fence (a precaution, not a seen crash).
+            g_ringPending = 1ull << 32 | _byteswap_ulong(GpuSwap(value, p(1)));
+            if (depth == 0)
+                CommitRingPosition();
+        }
         if (cpFences || GuestPhysical(p(1) & ~3u) == g_earlyFenceAddress)
             GpuStore(p(1), value);
         else
@@ -661,7 +684,10 @@ static bool ExecutePacket(uint32_t h, const Pm4Payload& p, int depth, CpStats& s
         }
         if (g_resume[depth + 1].guest != guest)
             st.indirect++;
-        return WalkIndirect(guest, dwords, depth + 1, st);
+        const bool done = WalkIndirect(guest, dwords, depth + 1, st);
+        if (done && depth == 0)
+            CommitRingPosition();
+        return done;
     }
     default:
         st.skipped++;
