@@ -31,8 +31,8 @@ PPC_FUNC(sub_821F33A8)
     static const bool early = getenv("SCDA_EARLY_FENCES") != nullptr; // opt-in, see frame_queue.h
     if (early && !g_earlyFenceAddress)
         g_earlyFenceAddress = GuestPhysical(PPC_LOAD_U32(ctx.r3.u32 + 10768) + 4);
-    static const bool release = getenv("SCDA_NO_RING_RELEASE") == nullptr; // =1: wait for the renderer (old behaviour)
-    if (release)
+    static const bool allowed = getenv("SCDA_NO_RING_RELEASE") == nullptr; // =1: wait for the renderer (old behaviour)
+    if (allowed && g_ringRelease.load(std::memory_order_relaxed))
     {
         const uint32_t word = GuestPhysical(PPC_LOAD_U32(ctx.r3.u32 + 10768) + 4);
         if (g_parsedRing.address.load(std::memory_order_relaxed) != word)

@@ -71,6 +71,16 @@ How, in plain terms:
 
 ## What's new
 
+**December 2026 (v0.1.23)**
+
+- **Heavy maps run faster.** With 60 FPS on, New York 2 went from 44 to 55 fps and the Okhotsk tanker helipad from 20
+  to 26 (RTX 4080 SUPER). The biggest part, **Parallel frames**, is experimental: turn it off in F1 > Display if you get
+  freezes or crashes, and please open an issue.
+- **Frame generation, FSR 3 (experimental, Windows).** F1 > Display. Off by default. It shows one made-up frame between
+  every two real ones.
+- **Graphics card choice** in F1 > Display.
+- **Linux sound is back (GitHub #3)**, and the night vision black screen (#42) is fixed.
+
 **November 2026**
 
 - **PC-style keyboard and mouse controls, rebindable in game (GitHub #1).** The default keys now follow the PC
@@ -183,7 +193,7 @@ Taken from the current build (November 2026) on Windows at `Scale=2` (2560x1440)
 
 - All levels tested hold the game's 30 fps limit, including New York's busiest areas (Scale 3, RTX 4080 SUPER).
 - 60 fps (`FrameRate=60`, off by default): most levels hold 57-60 (RTX 4080 SUPER, Scale 1). The heaviest scenes
-  don't yet: Okhotsk storm and Kinshasa 1 run ~50, New York 2 ~35. Pre-rendered movies stay at 30 fps (they were
+  don't yet: New York 2 runs ~55, the Okhotsk tanker helipad ~26. Pre-rendered movies stay at 30 fps (they were
   made at 30). Game speed is the same at 30 and 60.
 - No ultrawide support yet. 21:9 and 32:9 are planned.
 - Above `Scale=1`, a post-processing effect can miss the very last row or column of pixels, and a faint line can
@@ -250,6 +260,7 @@ Mode=borderless
 VSync=1
 FrameRate=30
 FrameGeneration=0
+ParallelFrames=1
 CleanGoggles=0
 AntiAliasing=Off
 Sharpening=0
@@ -280,9 +291,11 @@ AutoInstall=0
 - `Anisotropy` (1-16): keeps floors and walls sharp when you look at them at an angle.
 - `Mode`: `windowed`, `borderless` or `fullscreen`.
 - `FrameRate`: `30` (as on the console) or `60`. Also in F1 > Display ("60 FPS").
-- `FrameGeneration=1` (Windows): AMD FSR 3 shows one made-up frame between every two real ones, so 60 fps looks like
+- `FrameGeneration=1` (Windows, experimental): AMD FSR 3 shows one made-up frame between every two real ones, so 60 fps looks like
   120. Also in F1 > Display. It adds a little input delay, and snow, rain or fast characters can smear. Use it with a
   monitor above 60 Hz.
+- `ParallelFrames=0` (experimental, on by default): turns off preparing the next frame while the current one is drawn.
+  Slower on heavy maps; try it if you get freezes, crashes or flicker. Also in F1 > Display.
 - `CleanGoggles=1`: no scanlines or noise in the goggle views.
 - `FOV` (60-110): field of view.
 - `Brightness`, `Gamma` (0.5-2.0, 1.0 = as on the console): `Gamma` above 1 makes dark areas easier to see.

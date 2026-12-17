@@ -43,6 +43,8 @@ TEST(settings_parsed)
     CHECK(s.cleanGoggles);
     CHECK(LoadDisplaySettings(Ini("[Display]\nDrawBackFaces=1\n")).drawBackFaces);
     CHECK(LoadDisplaySettings(Ini("")).dynamicShadows);
+    CHECK(LoadDisplaySettings(Ini("")).parallelFrames);
+    CHECK(!LoadDisplaySettings(Ini("[Display]\nParallelFrames=0\n")).parallelFrames);
     CHECK(!LoadDisplaySettings(Ini("")).frameGeneration); // authentic picture unless asked
     CHECK(LoadDisplaySettings(Ini("[Display]\nFrameGeneration=1\n")).frameGeneration);
     CHECK(!LoadDisplaySettings(Ini("[Display]\nDynamicShadows=0\n")).dynamicShadows);

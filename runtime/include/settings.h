@@ -27,6 +27,9 @@ struct DisplaySettings
     bool dynamicShadows = true;
     // FSR 3 frame generation, Windows only ([Display] FrameGeneration=1): one made frame between every two.
     bool frameGeneration = false;
+    // The title builds the next frame while the renderer still draws (wait_trace.cpp ring release;
+    // [Display] ParallelFrames=0 = it waits for the renderer, as before v0.1.23).
+    bool parallelFrames = true;
     // Field of view in degrees ([Display] FOV=60..110). 75 is the game's own (nothing is changed).
     uint32_t fov = 75;
     // Post-processing on the presented frame (F1 menu, Graphics). Defaults leave the image as the

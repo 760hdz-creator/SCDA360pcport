@@ -229,6 +229,7 @@ static void RenderThread(DisplaySettings s)
     D3D11Renderer renderer;
     renderer.SetCleanGoggles(s.cleanGoggles);
     renderer.SetPresentPath(s.frameGeneration ? 2 : 0);
+    g_ringRelease = s.parallelFrames;
     if (!renderer.Init(hwnd, rc.right, rc.bottom, s.vsync, UpscalingScale(s.upscaling, uint32_t(rc.bottom), s.scale), s.anisotropy, s.gpu))
     {
         RuntimeLog("[window] no Direct3D 11 device\n");

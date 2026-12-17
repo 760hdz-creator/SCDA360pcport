@@ -176,6 +176,7 @@ inline std::atomic<uint32_t> g_earlyFenceAddress{ 0 };
 // constants and command segments in that ring are copied or consumed at parse time, so the allocator's own wait
 // (wait_trace.cpp sub_821F33A8) may pass on this value while the fence word in guest memory, which about 34 other
 // D3D paths read, is still written by the renderer when the GPU work is really done.
+inline std::atomic<bool> g_ringRelease{ true }; // [Display] ParallelFrames; env SCDA_NO_RING_RELEASE=1 forces it off
 struct ParsedRing
 {
     std::atomic<uint32_t> address{ 0 };  // guest physical address of the word, set by the first wait

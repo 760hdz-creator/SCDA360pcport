@@ -123,6 +123,8 @@ DisplaySettings LoadDisplaySettings(const std::filesystem::path& ini)
             s.dynamicShadows = Truthy(value);
         else if (key == "framegeneration")
             s.frameGeneration = Truthy(value);
+        else if (key == "parallelframes")
+            s.parallelFrames = Truthy(value);
         else if (key == "fov")
         {
             int v = atoi(value.c_str());

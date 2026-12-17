@@ -125,6 +125,7 @@ void Apply(const DisplaySettings& s)
     g_renderer->SetDrawBackFaces(s.drawBackFaces);
     g_renderer->SetDynamicShadows(s.dynamicShadows);
     g_renderer->SetPresentPath(s.frameGeneration ? 2 : 0);
+    g_ringRelease = s.parallelFrames;
     g_renderer->SetFakeOcclusionSamples(s.queryOcclusionFakeSampleCount);
     SetFovOverride(float(s.fov));
 }
@@ -154,6 +155,8 @@ void Save(const DisplaySettings& before, const DisplaySettings& after)
         save("DynamicShadows", after.dynamicShadows ? "1" : "0");
     if (before.frameGeneration != after.frameGeneration)
         save("FrameGeneration", after.frameGeneration ? "1" : "0");
+    if (before.parallelFrames != after.parallelFrames)
+        save("ParallelFrames", after.parallelFrames ? "1" : "0");
     if (before.antiAliasing != after.antiAliasing)
         save("AntiAliasing", AntiAliasingName(after.antiAliasing));
     if (before.sharpening != after.sharpening)
@@ -255,8 +258,11 @@ void DisplayTab(DisplaySettings& s)
     if (ImGui::Checkbox("60 FPS", &fps60))
         s.frameRate = fps60 ? 60 : 30;
     Hint("Off = 30 fps, as on the console. Game speed stays the same; the busiest scenes may not reach 60.");
+    ImGui::Checkbox("Parallel frames (experimental)", &s.parallelFrames);
+    Hint("The game prepares the next frame while the current one is still drawn: up to 25% faster on heavy maps. "
+         "Turn it off if you get freezes, crashes or flicker, and please report it.");
 #ifdef _WIN32
-    ImGui::Checkbox("Frame generation (FSR 3)", &s.frameGeneration);
+    ImGui::Checkbox("Frame generation, FSR 3 (experimental)", &s.frameGeneration);
     Hint(s.frameGeneration && !g_renderer->FrameGenerationOn()
             ? "Not available on this PC (scda.log says why). The game runs without it."
             : "Shows one made-up frame between every two real ones: 60 fps looks like 120. Adds a little input delay. Snow, rain "
