@@ -172,7 +172,7 @@ struct Fence
 // sub_821BD930 (guest null + 12) and gameplay showed flicker (#26).
 inline std::atomic<uint32_t> g_earlyFenceAddress{ 0 };
 
-// D3D's dynamic-data ring position as of the last fence the CP parsed (SCDA_RING_RELEASE=1). Vertices, indices,
+// D3D's dynamic-data ring position as of the last fence the CP parsed (SCDA_NO_RING_RELEASE=1 = off). Vertices, indices,
 // constants and command segments in that ring are copied or consumed at parse time, so the allocator's own wait
 // (wait_trace.cpp sub_821F33A8) may pass on this value while the fence word in guest memory, which about 34 other
 // D3D paths read, is still written by the renderer when the GPU work is really done.

@@ -31,7 +31,7 @@ PPC_FUNC(sub_821F33A8)
     static const bool early = getenv("SCDA_EARLY_FENCES") != nullptr; // opt-in, see frame_queue.h
     if (early && !g_earlyFenceAddress)
         g_earlyFenceAddress = GuestPhysical(PPC_LOAD_U32(ctx.r3.u32 + 10768) + 4);
-    static const bool release = getenv("SCDA_RING_RELEASE") != nullptr;
+    static const bool release = getenv("SCDA_NO_RING_RELEASE") == nullptr; // =1: wait for the renderer (old behaviour)
     if (release)
     {
         const uint32_t word = GuestPhysical(PPC_LOAD_U32(ctx.r3.u32 + 10768) + 4);
@@ -100,7 +100,7 @@ PPC_FUNC(sub_821FA428)
 }
 
 // sub_8285D538(self, ?, flags) sets up (bit 0) and tears down (bit 1) the state for a batch of occlusion tests.
-// When the title's pool of 2048 queries is empty (likely with SCDA_RING_RELEASE: the title runs ahead) the first
+// When the title's pool of 2048 queries is empty (likely since the title runs ahead of the renderer, see sub_821F33A8) the first
 // test returns before its set-up, yet the batch still runs the tear-down, which then calls through a null
 // shader: skip a tear-down whose set-up never ran.
 extern "C" PPC_FUNC(__imp__sub_8285D538);
