@@ -291,6 +291,16 @@ Evidence paths under `_run/` are local only (git-ignored).
     G/A, `01410141`/`01810181`, in every roof frame) then sat on B = 0 and the whole roof went dark. Wooden room has no
     MIN/REVSUB mask pass (`SCDA_TRACE_MASK_BLEND=1`). Fix: no raw z for a target that took a MIN/REVSUB pass in the last
     30 frames (`NoteSunPass`). Roof: no flips; wooden room: raw on all frames, shadows kept. `SCDA_ALIAS_NO_SUN_KEEP=1` = old.
+  - **2026-12-19, GitHub #4: shadows come and go with the view in HQ interiors** (saves `_run/issues/gh4/a` = 00_HQ_05
+    corridor, `gh4/b` = 00_HQ_04 sun office; `gh.sh` with `2000:RX=0.4:400`). Two causes, both in the rule above:
+    (1) corridor: the 1024 map is drawn for some views only, so in the other frames the owner test kept the depth-1
+    clear, mask B = 1 and Sam's floor shadow was gone. The owner test is no longer asked: raw z is the rule
+    (`SCDA_ALIAS_OWNER_TEST=1` = old). (2) sun office: its mask takes a REVSUB on A (`01810181`, colour mask A) for some
+    views, which counted as a sun pass and kept depth 1 for 30 frames: window and character shadows gone, brick wall
+    bright orange. Only a MIN pass (`01410141`, colour mask 2, in every roof frame) keeps depth 1 now
+    (`SCDA_ALIAS_SUN_REVSUB=1` = old). Verified: both saves equal the `SCDA_ALIAS_RAW_Z=1` pictures in all 12 dumps of
+    the turn (mean diff <= 0.9 of 255); roof pan (`_run/roof/pan.sh new2`) stays lit, 0 luma steps over 8 in 51 dumps.
+    Still an approximation of EDRAM bytes we do not emulate.
 
 ## FIXED. Kinshasa ground and walls stuck in shadow, no character shadows (2026-10-31)
 

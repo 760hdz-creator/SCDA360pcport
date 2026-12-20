@@ -1868,8 +1868,13 @@ static void NoteSunPass(const RegisterFile& regs, uint64_t frame)
 {
     const uint32_t bc = regs[0x2201];
     const uint32_t colorFcn = (bc >> 5) & 7, alphaFcn = (bc >> 21) & 7; // 2 = MIN, 4 = REVSUB
+    // 2026-12-19 (GitHub #4): MIN only. The roof and Kinshasa run a MIN pass on G (01410141, colour mask 2)
+    // in every frame; the HQ_04 sun office has only a REVSUB on A (01810181) for some views, and keeping
+    // the depth-1 clear for it removed the window and character shadows while it was drawn.
+    // SCDA_ALIAS_SUN_REVSUB=1: REVSUB counts too (old).
+    static const bool revsub = getenv("SCDA_ALIAS_SUN_REVSUB") != nullptr;
     if ((regs[kRegRbModeControl] & 7) == 4 && (regs[kRegRbColorMask] & 0xF) &&
-        (colorFcn == 2 || colorFcn == 4 || alphaFcn == 2 || alphaFcn == 4))
+        (colorFcn == 2 || alphaFcn == 2 || (revsub && (colorFcn == 4 || alphaFcn == 4))))
         g_sunPassFrame[regs[kRegRbColorInfo] & 0xFFF] = frame + 1;
 }
 
@@ -1898,7 +1903,12 @@ static void AliasedClearColor(const RegisterFile& regs, float rgba[4], uint64_t 
     static const bool noSunKeep = getenv("SCDA_ALIAS_NO_SUN_KEEP") != nullptr;
     const uint64_t sunAt = g_sunPassFrame[regs[kRegRbColorInfo] & 0xFFF];
     const bool sunLit = !noSunKeep && sunAt && sunAt + 30 > frame;
-    const bool overwritten = !fixedZ && !sunLit && EdramOverwrittenByOther(regs);
+    // 2026-12-19 (GitHub #4): the owner test alone made character shadows come and go with the view in
+    // HQ interiors (the 1024 map is drawn for some views only: no map that frame -> depth 1 -> mask B
+    // = 1 -> no dynamic shadow). The clear the hardware writes is 0 in every frame, so raw z is now
+    // the rule wherever no sun pass keeps the depth-1 stand-in. SCDA_ALIAS_OWNER_TEST=1: old test.
+    static const bool ownerTest = getenv("SCDA_ALIAS_OWNER_TEST") != nullptr;
+    const bool overwritten = !fixedZ && !sunLit && (!ownerTest || EdramOverwrittenByOther(regs));
     static int lastAuto = -1;
     if (getenv("SCDA_TRACE_DEPTH_ALIAS") && int(overwritten) != lastAuto)
         RuntimeLog("[zalias] auto raw z %d at color %08X (owner base %03X)\n", int(overwritten), regs[kRegRbColorInfo], g_lastForeignOwner - 1);
