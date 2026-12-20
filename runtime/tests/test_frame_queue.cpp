@@ -2,6 +2,7 @@
 #include "guest_memory.h"
 #include <command_processor.h>
 #include <gpu/frame_queue.h>
+#include <query_pool.h>
 #include <gpu_state.h>
 #include <runtime.h>
 #include <thread>
@@ -310,4 +311,17 @@ TEST(late_query_gets_provisional_visible_after_one_frame)
     q.EndFrame(); // frame 1 closes: a is late
     CHECK_EQ(GuestLoad32(a + 16), __builtin_bswap32(kOcclusionFallbackSamples));
     CHECK_EQ(GuestLoad32(b + 16), __builtin_bswap32(7u));
+}
+
+// GitHub #2 (crane): Okhotsk_02 runs 934 tests a frame. With 1385 slots still pending the pool
+// cannot hold them (271 tests were dropped every frame); with 882 pending it can.
+TEST(query_pool_short_when_free_slots_cannot_hold_a_frame)
+{
+    CHECK(QueryPoolShort(1385, 934));
+    CHECK(!QueryPoolShort(882, 882));
+    CHECK(!QueryPoolShort(843, 882));
+    CHECK(!QueryPoolShort(0, 0));
+    CHECK(QueryPoolShort(2048, 0));
+    CHECK(QueryPoolShort(1, 4000));  // more tests than slots: only an empty pool is enough
+    CHECK(!QueryPoolShort(0, 4000));
 }

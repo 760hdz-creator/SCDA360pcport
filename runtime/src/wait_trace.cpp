@@ -3,6 +3,7 @@
 #include <gpu_wake.h>
 #include <gpu_state.h>
 #include <gpu/frame_queue.h>
+#include <query_pool.h>
 
 // Guest GPU waits (callers of the D3D spin-wait sub_821FA428), for SCDA_TIMELINE: one 'A' event at
 // return for waits over 100 us; a = function address, b = duration us.
@@ -114,4 +115,76 @@ PPC_FUNC(sub_8285D538)
             return;
     }
     __imp__sub_8285D538(ctx, base);
+}
+
+// The title's occlusion test pool (query_pool.h). With the title running ahead of the renderer
+// (ring release, sub_821F33A8) the results come a frame later: on Okhotsk_02 (934 tests a frame)
+// all 2048 slots were pending at every poll, ~270 tests a frame were dropped and hundreds of objects
+// changed their visible bit every frame (GitHub #2: parts of the tower crane black in every third
+// frame; without ring release at most 1764 slots are pending). The poll before a frame's tests (the
+// one that returns to 0x826FBBFC) now repeats, sleeping on GPU progress in between, until the free
+// slots hold a frame's tests (QueryPoolShort) or 50 ms have passed.
+// SCDA_NO_QUERY_POOL_WAIT=1: old behaviour (A/B). SCDA_TRACE_VIS=<n> (debug): from the n-th poll on,
+// one [vispoll] line a poll: caller, slots pending before it, results read, objects turned
+// visible / hidden, tests since the poll before, ms waited.
+static uint32_t g_visTests; // title render thread only
+extern "C" PPC_FUNC(__imp__sub_8285E600);
+PPC_FUNC(sub_8285E600)
+{
+    g_visTests++;
+    __imp__sub_8285E600(ctx, base);
+}
+extern "C" PPC_FUNC(__imp__sub_82848260);
+PPC_FUNC(sub_82848260)
+{
+    static const bool noWait = getenv("SCDA_NO_QUERY_POOL_WAIT") != nullptr;
+    static const int traceFrom = getenv("SCDA_TRACE_VIS") ? atoi(getenv("SCDA_TRACE_VIS")) : 0;
+    static int calls = 0, lines = 0;
+    static uint32_t testsLastFrame = 0;
+    const uint32_t lr = uint32_t(ctx.lr);
+    const uint32_t tests = g_visTests;
+    g_visTests = 0;
+    if (tests)
+        testsLastFrame = tests;
+    const auto pendingSlots = [] () -> uint32_t
+    {
+        const uint32_t table = GuestLoad32(0x832810A4);
+        uint32_t n = 0;
+        for (uint32_t s = 0; table && s < kQueryPoolSlots; s++)
+            n += GuestLoad32(table + s * 32 + 16) != 0;
+        return n;
+    };
+    const bool trace = traceFrom && ++calls >= traceFrom && lines < 4000;
+    struct Before { uint32_t slot, object, flags; };
+    static std::vector<Before> before;
+    before.clear();
+    if (const uint32_t table = trace ? GuestLoad32(0x832810A4) : 0)
+        for (uint32_t s = 0; s < kQueryPoolSlots; s++)
+            if (const uint32_t e = table + s * 32; GuestLoad32(e + 16))
+                before.push_back({ s, GuestLoad32(e + 12), GuestLoad32(e + 12) ? GuestLoad32(GuestLoad32(e + 12) + 232) : 0 });
+    const ULONGLONG t0 = GetTickCount64();
+    for (;;)
+    {
+        const uint32_t seen = GpuProgressValue();
+        __imp__sub_82848260(ctx, base);
+        if (noWait || lr != 0x826FBBFC || !QueryPoolShort(pendingSlots(), testsLastFrame) || GetTickCount64() - t0 >= 50)
+            break;
+        GpuProgressWait(seen, 1);
+    }
+    if (trace)
+    {
+        const uint32_t table = GuestLoad32(0x832810A4);
+        int done = 0, off = 0, on = 0;
+        for (const Before& b : before)
+            if (!GuestLoad32(table + b.slot * 32 + 16))
+            {
+                done++;
+                const uint32_t now = b.object ? GuestLoad32(b.object + 232) : 0;
+                off += (b.flags & 0x800) && !(now & 0x800);
+                on += !(b.flags & 0x800) && (now & 0x800);
+            }
+        lines++;
+        RuntimeLog("[vispoll] call %d lr %08X frame %u pending %zu done %d on %d off %d tests %u waited %llu ms\n", calls, lr,
+            GuestLoad32(0x82CD01D4), before.size(), done, on, off, tests, (unsigned long long)(GetTickCount64() - t0));
+    }
 }
