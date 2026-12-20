@@ -71,6 +71,12 @@ How, in plain terms:
 
 ## What's new
 
+**December 2026 (v0.1.24)**
+
+- **Tower crane on the Okhotsk tanker no longer flickers black** with Parallel frames on (GitHub #2).
+- **Shadows in the JBA HQ stay** while you turn the camera (GitHub #4).
+- **No more "broken frame" audio errors** in the log during the new game helicopter scene (GitHub #5).
+
 **December 2026 (v0.1.23)**
 
 - **Heavy maps run faster.** With 60 FPS on, New York 2 went from 44 to 55 fps and the Okhotsk tanker helipad from 20
