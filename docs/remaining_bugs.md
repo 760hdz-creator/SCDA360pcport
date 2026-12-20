@@ -301,8 +301,40 @@ Evidence paths under `_run/` are local only (git-ignored).
     (`SCDA_ALIAS_SUN_REVSUB=1` = old). Verified: both saves equal the `SCDA_ALIAS_RAW_Z=1` pictures in all 12 dumps of
     the turn (mean diff <= 0.9 of 255); roof pan (`_run/roof/pan.sh new2`) stays lit, 0 luma steps over 8 in 51 dumps.
     Still an approximation of EDRAM bytes we do not emulate.
+  - **2026-12-20, GitHub #6 (fixed, see RESOLVED below): all cell shadows vanish in Jail** (save `_run/issues/gh6`, `run.sh`, `fov.ini`: Scale 2,
+    FOV 90; at FOV 75 no flip in this cell in ~200 dumped frames). Repro: `AP 1360:RY=0.5:12,1390:RX=0.4:50,
+    1446:RY=0.4:30,1482:RX=-0.4:12,1500:RY=-0.4:45,1550:RX=-0.4:70`, dumps 1590-1625. From frame 1601 the view takes the
+    sun passes (`01810181`/A, `01410141`/2) into 0x1C0, so NoteSunPass keeps the depth-1 clear; the additive light
+    passes (b5531808, `01010001`) then saturate alpha, cf73f1b6 copies it to B = 1 and every light loses its shadows.
+    `SCDA_ALIAS_RAW_Z=1` gives the shadows back in the same view (`ab.png`). The picture equals DynamicShadows=0.
+    No rule on pass types can fix it: the HQ_01_A roof (needs depth 1) has the same ADD + SUB + MIN set in all 453
+    traced frames (`gh6/roof`); Cozumel_01/02, kinshasa02 and newyork_02 mix them too. One clear value per frame is not
+    enough.
+  - **2026-12-20 RESOLVED: the clear is 0 on every map, and "Kinshasa/the roof need 1" was a misjudgement.** All the
+    rules above (owner test, `NoteSunPass`) are deleted; `AliasedClearColor` writes the quad's own depth (0).
+    - The 360 video settles it: `_run/ref360/kin.mp4` at 934 s is the same view as our Kinshasa01 start. The alley
+      ground is in deep shade and the sun begins behind the gate, exactly our picture with clear 0
+      (`gh6/kcmp.png`, `gh6/kz.png`). Clear 1 lit the whole alley, because B = 1 removes every baked shadow.
+    - The mask clear asks for colour (0, 0, 0, 0) from one call site in sub_8271BA08 on Kinshasa and Jail
+      (`SCDA_TRACE_CLEAR=1`). Its light list: `SCDA_TRACE_LIGHTS=<title frame>`.
+    - Kinshasa's sun (Light3) has flag 0x00100000 = baked, so the routine never adds it to the mask (B stays 0). Surfaces
+      get it in the material, sub_82875640, whose shader depends on the light interaction's mode (+4,
+      `SCDA_TRACE_MATMODE=<title frame>`): mode 4 = static mesh, PS 63053924 `min(B + s13, A)`, where s13 is the engine's
+      texture "Black" when the mesh has no baked shadow (`SCDA_TRACE_DEFTEX=1`); modes 1/2 = characters and
+      props, PS 9d600c78/f67a168f, `c15.x > 0 ? min(sun, B) : sun + B`. c15.x/y = -1 for a baked light on a mesh
+      without baked shadows, so characters stay sunlit with B = 0.
+    - Roof: with 0 the railing's bar shadows show on the tarpaulin and the building shades the tiles; with 1 they are
+      missing (`gh6/roofcmp.png`). No 360 footage of the roof was compared.
+    - Verified: Jail bad view keeps its shadows; 21 launch files swept against v0.1.24 (`sw/fast.sh`, tag f1; Demo01 exits
+      at once in both); both #4 saves; `scda_tests` 233/233. Not tested: Linux.
+    - Seen once in the sweep, OPEN: 05_Cozumel_02 crashed at present 1300 while the level reloaded after "Assignment
+      failed": guest sub_823FCDA8 (XAudio voice GetState) with a voice pointer of 1 (`sw/f1_05_Cozumel_02/scda.log`).
+      Not seen in 3 repeats with the fix and 3 with v0.1.24; cause unknown.
+    - `SCDA_ALIAS_FIXED_Z=1` = depth 1 always (A/B). The other `SCDA_ALIAS_*` clear toggles are gone.
 
 ## FIXED. Kinshasa ground and walls stuck in shadow, no character shadows (2026-10-31)
+
+**Superseded 2026-12-20:** the shade was right (see GitHub #6 above); the mask clear is 0 again.
 
 - **Symptom:** after the scope-band fix (34638bd) all sunlit ground in Kinshasa was dark, Sam cast no shadow and floor
   textures looked flat. `SCDA_NO_DEPTH_COLOR_ALIAS=1` restored the console look.

@@ -1767,118 +1767,15 @@ static float SnapshotVertexDword(const DrawCall& d, const Frame& frame, const Re
 
 // The EDRAM dword an aliased depth-only clear leaves, as RGBA of an 8_8_8_8 colour target: D24S8 /
 // D24FS8 keep stencil in bits 0-7 and depth above; 8_8_8_8 keeps R in bits 0-7 (Xenia EDRAM layouts).
-// The clear depth is the viewport z offset (the clear draws z ~ 0: depth 1 has scale -1, offset 1),
-// the stencil the reference. Kinshasa clears its 640x360 sun-shadow mask (EDRAM 0x1C0) this way to
-// depth 1, stencil 0: (0, 1, 1, 1) = lit. Writing 0 left the whole ground in shadow.
-// Open: the sniper scope's bottom band (docs/remaining_bugs.md) reads this mask's alpha after a blur
-// pass and shows cyan again; stencil-in-A removed the band but put the ground back in shadow.
-// The clear quads' own data say z 0 (VTE 0x300 skips the zs/zo transform), i.e. mask 0. Checked
-// 2026-10-31: with 0 (SCDA_ALIAS_RAW_Z=1) Kinshasa's sunlit ground goes dark (its material reads
-// min(mask.B, mask.A) when its baked-shadow s13 is the black default), and Jail traces the identical
-// clear, so 1 stays. Jail's missing floor patches come from elsewhere (docs/remaining_bugs.md).
+// The clear depth is the quad's own z when PA_CL_VTE_CNTL bit 5 (z offset enable) is off, as in the title's
+// D3D clears (VTE 0x300, z ~ 0, stencil 0): the 640x360 light mask at EDRAM 0x1C0 starts at 0 on every map
+// (sub_8271BA08 asks for colour (0, 0, 0, 0); SCDA_TRACE_CLEAR=1). Material shaders then take baked
+// shadows from s13 (PS 63053924: min(B + s13, A)) or, for meshes without one, the sun from A + B (PS
+// 9d600c78). Until 2026-12-20 this wrote depth 1 = (0, 1, 1, 1) whenever the sun's passes were in view:
+// B = 1 removed every baked and dynamic shadow there (GitHub #6). Kinshasa's alley is in shade on the 360.
+// SCDA_ALIAS_FIXED_Z=1 (A/B): the viewport z offset (depth 1) whatever VTE says.
 // shortcut: other colour formats get 0.
-// EDRAM tile owners: base + 1 of the last surface that wrote each 5120-byte tile (0 = none). Host
-// targets never alias, so this only records which surface the console's EDRAM would hold there.
-// Marked for draws with the viewport transform on (their rows = y offset + |y scale|); screen-space
-// quads (D3D clears, VTE 0x300) are skipped.
-static uint16_t g_tileOwner[2048];
-static uint8_t g_tileFormat[2048]; // owner's colour format, 16 = depth
-
-static void MarkEdramWrites(const RegisterFile& regs)
-{
-    const uint32_t vte = regs[0x2206];
-    if ((vte & 0xC) != 0xC)
-        return;
-    const float ys = std::bit_cast<float>(regs[0x2111]), yo = std::bit_cast<float>(regs[0x2112]);
-    const float rowsF = std::fabs(ys) + yo;
-    if (!(rowsF > 0))
-        return;
-    const SurfaceLayout l = EdramSurfaceLayout(regs[kRegRbSurfaceInfo]);
-    const uint32_t tileRows = (std::min(uint32_t(rowsF + 0.999f), 2048u) * l.samplesY + 15) / 16;
-    // Collect this draw's marks (up to 4 colour + depth) first: a draw whose marks equal the previous
-    // marking draw's leaves the tables as they are (same writes, same order), so it skips the loops
-    // (newyork_02: ~9000 draws x ~1000 tiles per frame, 7.5% of the renderer). SCDA_NO_EDRAM_MARK_SKIP=1: always mark.
-    struct Mark
-    {
-        uint32_t base, n;
-        uint8_t format;
-        bool operator==(const Mark&) const = default;
-    };
-    Mark marks[5];
-    uint32_t count = 0;
-    auto mark = [&](uint32_t base, bool wide, uint8_t format)
-    {
-        const uint32_t n = std::min((l.samplePitch * (wide ? 2 : 1) + 79) / 80 * tileRows, 2048u);
-        static const bool trace = getenv("SCDA_TRACE_DEPTH_ALIAS") != nullptr;
-        static std::unordered_set<uint64_t> seen;
-        if (trace && base != 0x1C0 && base <= 0x1C0 && base + n > 0x1C0 &&
-            seen.insert(uint64_t(base) << 48 ^ uint64_t(regs[kRegRbSurfaceInfo]) << 16 ^ uint64_t(n) ^ uint64_t(wide) << 40).second)
-            RuntimeLog("[zalias] tiles %03X+%u over 0x1C0: surf %08X color %08X depth %08X rows %g vte %08X\n", base, n,
-                regs[kRegRbSurfaceInfo], regs[kRegRbColorInfo], regs[kRegRbDepthInfo], double(rowsF), vte);
-        marks[count++] = { base, n, format };
-    };
-    static constexpr uint32_t kInfo[4] = { kRegRbColorInfo, kRegRbColor1Info, kRegRbColor2Info, kRegRbColor3Info };
-    if ((regs[kRegRbModeControl] & 7) == 4)
-        for (uint32_t n = 0; n < 4; n++)
-            if ((regs[kRegRbColorMask] >> (4 * n)) & 0xF)
-            {
-                const uint32_t format = (regs[kInfo[n]] >> 16) & 0xF;
-                mark(regs[kInfo[n]] & 0xFFF, format == 5 || format == 7 || format == 15, uint8_t(format)); // 64bpp
-            }
-    if ((regs[0x2200] & 6) == 6) // depth test + write
-        mark(regs[kRegRbDepthInfo] & 0xFFF, false, 16);
-    static Mark last[5];
-    static uint32_t lastCount;
-    static const bool noSkip = getenv("SCDA_NO_EDRAM_MARK_SKIP") != nullptr;
-    if (!noSkip && count == lastCount && std::equal(marks, marks + count, last))
-        return;
-    std::copy(marks, marks + count, last);
-    lastCount = count;
-    for (uint32_t m = 0; m < count; m++)
-        for (uint32_t t = 0; t < marks[m].n; t++)
-        {
-            g_tileOwner[(marks[m].base + t) & 2047] = uint16_t(marks[m].base + 1);
-            g_tileFormat[(marks[m].base + t) & 2047] = marks[m].format;
-        }
-}
-
-// Whether another surface left non-8_8_8_8 data (a float shadow map, depth) in the first 16 tile rows
-// at an aliased clear's colour base: on the console those bytes would read as a low alpha; an
-// 8_8_8_8 owner's (the final image) alpha ~1 matches the depth-1 clear we use otherwise.
-static uint32_t g_lastForeignOwner; // base + 1 of the surface found (trace)
-static bool EdramOverwrittenByOther(const RegisterFile& regs)
-{
-    const uint32_t base = regs[kRegRbColorInfo] & 0xFFF;
-    const uint32_t n = (EdramSurfaceLayout(regs[kRegRbSurfaceInfo]).samplePitch + 79) / 80 * 16;
-    for (uint32_t t = 0; t < n; t++)
-        if (const uint16_t o = g_tileOwner[(base + t) & 2047]; o && o != base + 1 && g_tileFormat[(base + t) & 2047] > 1)
-        {
-            g_lastForeignOwner = o;
-            return true;
-        }
-    return false;
-}
-
-// Last frame (+1, 0 = never) a MIN or REVSUB draw went to each colour base: the outdoor sun's passes on
-// the light mask (G/A, after PS cf73f1b6 copies A to B). Those lights read B = the cleared alpha, so a
-// mask that takes them must keep the depth-1 clear (Kinshasa, HQ_01_A roof).
-static uint64_t g_sunPassFrame[4096];
-
-static void NoteSunPass(const RegisterFile& regs, uint64_t frame)
-{
-    const uint32_t bc = regs[0x2201];
-    const uint32_t colorFcn = (bc >> 5) & 7, alphaFcn = (bc >> 21) & 7; // 2 = MIN, 4 = REVSUB
-    // 2026-12-19 (GitHub #4): MIN only. The roof and Kinshasa run a MIN pass on G (01410141, colour mask 2)
-    // in every frame; the HQ_04 sun office has only a REVSUB on A (01810181) for some views, and keeping
-    // the depth-1 clear for it removed the window and character shadows while it was drawn.
-    // SCDA_ALIAS_SUN_REVSUB=1: REVSUB counts too (old).
-    static const bool revsub = getenv("SCDA_ALIAS_SUN_REVSUB") != nullptr;
-    if ((regs[kRegRbModeControl] & 7) == 4 && (regs[kRegRbColorMask] & 0xF) &&
-        (colorFcn == 2 || alphaFcn == 2 || (revsub && (colorFcn == 4 || alphaFcn == 4))))
-        g_sunPassFrame[regs[kRegRbColorInfo] & 0xFFF] = frame + 1;
-}
-
-static void AliasedClearColor(const RegisterFile& regs, float rgba[4], uint64_t frame)
+static void AliasedClearColor(const RegisterFile& regs, float rgba[4])
 {
     rgba[0] = rgba[1] = rgba[2] = rgba[3] = 0.0f;
     const uint32_t format = (regs[kRegRbColorInfo] >> 16) & 0xF;
@@ -1887,33 +1784,8 @@ static void AliasedClearColor(const RegisterFile& regs, float rgba[4], uint64_t 
     const uint32_t zoBits = regs[0x2114];
     float zo;
     memcpy(&zo, &zoBits, 4);
-    // SCDA_ALIAS_RAW_Z=1 (A/B): honour PA_CL_VTE_CNTL bit 5 (z offset enable; off in the clears'
-    // VTE 0x300), so the clear depth is the quad's raw z ~ 0.
-    // Auto (#6): raw z when another surface overwrote the target's EDRAM since it last drew. HQ's
-    // 1024 shadow map covers the 640x360 light mask at 0x1C0 and needs the mask cleared to 0 for
-    // character shadows (wooden room = 360). Kinshasa's 512 map ends below 0x1C0; its no-lightmap
-    // meshes are lit only by the cleared alpha, which must stay 1 there. Real hardware writes the
-    // same 0 in both, so this approximates EDRAM contents we do not emulate (docs/remaining_bugs.md).
-    // Not when the target took a MIN/REVSUB (sun) pass in the last 30 frames (NoteSunPass): on the
-    // HQ_01_A roof the 1024 map renders for some views only, so the per-frame owner test flipped
-    // the sun on and off while looking around (2026-11-07). SCDA_ALIAS_NO_SUN_KEEP=1: A/B.
-    // SCDA_ALIAS_FIXED_Z=1: never raw (old).
-    static const bool rawZ = getenv("SCDA_ALIAS_RAW_Z") != nullptr;
     static const bool fixedZ = getenv("SCDA_ALIAS_FIXED_Z") != nullptr;
-    static const bool noSunKeep = getenv("SCDA_ALIAS_NO_SUN_KEEP") != nullptr;
-    const uint64_t sunAt = g_sunPassFrame[regs[kRegRbColorInfo] & 0xFFF];
-    const bool sunLit = !noSunKeep && sunAt && sunAt + 30 > frame;
-    // 2026-12-19 (GitHub #4): the owner test alone made character shadows come and go with the view in
-    // HQ interiors (the 1024 map is drawn for some views only: no map that frame -> depth 1 -> mask B
-    // = 1 -> no dynamic shadow). The clear the hardware writes is 0 in every frame, so raw z is now
-    // the rule wherever no sun pass keeps the depth-1 stand-in. SCDA_ALIAS_OWNER_TEST=1: old test.
-    static const bool ownerTest = getenv("SCDA_ALIAS_OWNER_TEST") != nullptr;
-    const bool overwritten = !fixedZ && !sunLit && (!ownerTest || EdramOverwrittenByOther(regs));
-    static int lastAuto = -1;
-    if (getenv("SCDA_TRACE_DEPTH_ALIAS") && int(overwritten) != lastAuto)
-        RuntimeLog("[zalias] auto raw z %d at color %08X (owner base %03X)\n", int(overwritten), regs[kRegRbColorInfo], g_lastForeignOwner - 1);
-    lastAuto = int(overwritten);
-    if ((rawZ || overwritten) && !(regs[0x2206] & 0x20))
+    if (!fixedZ && !(regs[0x2206] & 0x20))
         zo = 0.0f;
     const double depth = std::clamp(double(zo), 0.0, 1.0);
     uint32_t d24;
@@ -2064,10 +1936,7 @@ void D3D11Renderer::BindRegisterState(const RegisterFile& regs, uint32_t texSlot
     HostBlend b = DecodeBlend(regs);
     const bool zeroColor = DepthOnlyOverwritesColor(regs);
     if (zeroColor)
-        AliasedClearColor(regs, b.factor, m_presented); // before this draw's own marks: reads who last wrote there
-    else
-        NoteSunPass(regs, m_presented);
-    MarkEdramWrites(regs);
+        AliasedClearColor(regs, b.factor);
     // SCDA_TRACE_DEPTH_ALIAS=1: each distinct depth-only state once; =<n>: also every one in frame n.
     static const char* traceAliasEnv = getenv("SCDA_TRACE_DEPTH_ALIAS");
     static const bool traceAlias = traceAliasEnv != nullptr;
@@ -3106,10 +2975,9 @@ void D3D11Renderer::ExecuteDraw(const DrawCall& d, const Frame& frame)
                 UploadAluSlice(stage, need[stage].first, need[stage].second);
     }
     // Okhotsk_02 surfacing (docs/remaining_bugs.md): the lens-drop pass (PS 7c17e516, additive into RT0
-    // base 0 + RT1 base 0xB8) follows aliased depth-only clears of both, which AliasedClearColor makes
-    // (0, 1, 1, 1); RT1 is resolved and added to the screen = full-screen cyan. The 360 shows none, but
-    // Kinshasa's light mask needs that same clear value, so this is a per-shader workaround: targets
-    // last written by an aliased clear start black for this pass. SCDA_NO_LENS_DROP_FIX=1: off.
+    // base 0 + RT1 base 0xB8) follows aliased depth-only clears of both, which AliasedClearColor made
+    // (0, 1, 1, 1) until 2026-12-20; RT1 is resolved and added to the screen = full-screen cyan. Targets
+    // last written by an aliased clear start black for this pass (the clear itself is 0 now). SCDA_NO_LENS_DROP_FIX=1: off.
     static constexpr uint64_t kLensDropPs = 0x7c17e51684622942ull;
     static const bool noLensDropFix = getenv("SCDA_NO_LENS_DROP_FIX") != nullptr;
     const bool aliasClearDraw = DepthOnlyOverwritesColor(r.regs);
