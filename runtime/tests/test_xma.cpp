@@ -173,3 +173,34 @@ TEST(xma_xaudio_voice_set_kick_and_lock)
     CHECK_EQ(XmaCall(__imp__XMAIsInputBuffer0Valid, c), 1u);
     XmaCall(__imp__XMAReleaseContext, c);
 }
+
+#include "xma_frames.h"
+
+// GitHub #5: a frame's last bit says whether another frame follows in its packet. The last packet of
+// a stream can hold stale bits after its last frame that look like more frames (the Intro's music
+// stems did: FFmpeg "broken frame" errors); the walker must go to the next packet instead.
+TEST(xma_frame_walker_stops_at_frame_without_follower)
+{
+    static uint8_t packets[2][2048];
+    memset(packets, 0, sizeof(packets));
+    auto put = [](uint8_t* p, uint32_t at, uint32_t bits, uint32_t value) {
+        for (uint32_t i = 0; i < bits; i++)
+            if ((value >> (bits - 1 - i)) & 1)
+                p[(at + i) >> 3] |= uint8_t(0x80 >> ((at + i) & 7));
+    };
+    // Packet 0: first frame at bit 32 (offset 0): 100 bits, follower bit 1; then 60 bits, follower
+    // bit 0; then stale bits shaped like a 200-bit frame.
+    put(packets[0], 32, 15, 100), put(packets[0], 32 + 99, 1, 1);
+    put(packets[0], 132, 15, 60);
+    put(packets[0], 192, 15, 200), put(packets[0], 192 + 199, 1, 1);
+    // Packet 1: first frame 40 bits after its header.
+    put(packets[1], 6, 15, 40);
+    put(packets[1], 72, 15, 0x7FFF);
+    auto packet = [](uint32_t n) -> const uint8_t* { return n < 2 ? packets[n] : nullptr; };
+    static uint8_t frame[xma::kMaxFrameBits / 8 + 1];
+    uint32_t next = 0;
+    CHECK_EQ(xma::ReadFrame(packet, 32, frame, &next), 100);
+    CHECK_EQ(next, 132u);
+    CHECK_EQ(xma::ReadFrame(packet, 132, frame, &next), 60);
+    CHECK_EQ(next, 16384u + 32 + 40);
+}

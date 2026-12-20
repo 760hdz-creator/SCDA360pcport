@@ -21,7 +21,8 @@ inline uint32_t FirstFrameBit(const uint8_t* packet)
 
 // Reads the frame starting at pos into out (bit 0 = first length bit). packet(n) returns packet
 // n or null when not available. Returns the frame length in bits and sets *next to the
-// position after it (moved past a packet header); 0 when no frame starts at pos (padding up to
+// position after it (moved past a packet header; the next packet's first frame when the frame's
+// last bit says none follows in this one); 0 when no frame starts at pos (padding up to
 // the packet end: *next = the next packet's first frame, or its header end when that packet is
 // missing); -1 when a needed packet is missing.
 template <class Packets> int ReadFrame(Packets&& packet, uint32_t pos, uint8_t* out, uint32_t* next)
@@ -66,6 +67,15 @@ template <class Packets> int ReadFrame(Packets&& packet, uint32_t pos, uint8_t* 
         if (v < 0)
             return -1;
         out[i >> 3] |= uint8_t(v << (7 - (i & 7)));
+    }
+    // The frame's last bit: 0 = no further frame in the packet it ends in. What follows there is not
+    // always padding: the last packet of the Intro's music stems holds stale bits that parse as frames
+    // (GitHub #5, FFmpeg "broken frame" / "would have to skip" errors).
+    if (!(out[(len - 1) >> 3] & (0x80 >> ((len - 1) & 7))))
+    {
+        const uint8_t* n = packet(q + 1);
+        *next = (q + 1) * kPacketBits + (n ? FirstFrameBit(n) : kHeaderBits);
+        return int(len);
     }
     *next = o == kPacketBits ? (q + 1) * kPacketBits + kHeaderBits : q * kPacketBits + o;
     return int(len);

@@ -150,6 +150,27 @@ bool DecodeFrame(uint32_t c, Decode& d)
             static int16_t samples[512 * 2];
             const int channels = Get(c, kStereo) ? 2 : 1;
             int n = scda_xma_decode_frame(d.stream, frame, bits, samples, 512);
+            // SCDA_TRACE_XMA_BAD=1: every frame the decoder rejects, with where it was read from.
+            static const bool traceBad = getenv("SCDA_TRACE_XMA_BAD") != nullptr;
+            if (n < 0 && traceBad)
+            {
+                const uint8_t* h = packet(pos / kPacketBits);
+                RuntimeLog("[xma] bad frame #%d pos %u (packet %u bit %u) len %d next %u cur %u count %u in0 %d/%u in1 %d/%u "
+                           "loop %u [%u,%u) ch %d header %02X%02X%02X%02X first %u\n",
+                    Index(c), pos, pos / kPacketBits, pos % kPacketBits, bits, next, cur, count, Get(c, kIn0Valid),
+                    Get(c, kIn0Count), Get(c, kIn1Valid), Get(c, kIn1Count), Get(c, kLoopCount), Get(c, kLoopStart),
+                    Get(c, kLoopEnd), channels, h[0], h[1], h[2], h[3], xma::FirstFrameBit(h));
+                if (const char* dir = getenv("SCDA_DUMP_XMA"))
+                {
+                    char path[512];
+                    snprintf(path, sizeof(path), "%s/bad_ctx%d_%u_ch%d.xma", dir, Index(c), pos, channels);
+                    if (FILE* f = fopen(path, "wb"))
+                    {
+                        fwrite(packet(0), 1, count * 2048, f);
+                        fclose(f);
+                    }
+                }
+            }
             // Loop start drops subframe skip x 128 samples; the frame at loop end plays subframes
             // 0..subframe end (fields filled by XAudio, sub_823FFEE0).
             int from = n > 0 ? std::min(n, int(d.skip)) : 0, to = std::max(n, 0);
