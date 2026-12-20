@@ -1,0 +1,37 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Tom Clancy's Splinter Cell: Double Agent",
+  "wikidata": "Q878492",
+  "system": "Xbox 360",
+  "type": "recomp",
+  "original": {
+    "region": "USA, Europe"
+  },
+  "project": "SCDA V1 Recomp",
+  "status": "released",
+  "targets": [
+    "Windows",
+    "Linux"
+  ],
+  "toolchain": [
+    "XenonRecomp",
+    "XenosRecomp"
+  ],
+  "approach": "Static recompilation to C++ with a Direct3D 11 renderer",
+  "maintainers": [
+    {
+      "name": "8gram Labs",
+      "link": "https://8gramlabs.com"
+    }
+  ],
+  "mirrors": [
+    "https://git.8gramlabs.com/8gramlabs/SCDA360pcport",
+    "https://gitlab.com/octagram-labs-group/SCDA360pcport"
+  ],
+  "launchers": [
+    {
+      "path": "recomplauncher.json"
+    }
+  ],
+  "notes": "Needs your own disc image. All 18 single-player maps load and play; some visual bugs are left. No multiplayer."
+}
