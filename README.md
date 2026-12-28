@@ -351,7 +351,7 @@ The Xbox 360 disc has no Russian. If you own the Russian PC version, you can add
 - **Voices:** `MAPS.LM4` and `STREAM.LS4` in `game\Sounds\Rus`.
 - **Movies and briefing speech:** a `.bik` file in `game\System\Videos\Rus` (or `Videos\Rus\audio`) replaces the file
   with the same name in `Videos` (or `Videos\audio`). The game still plays the English track, so put the Russian
-  speech in that track.
+  speech in that track (track ID 1; ID 0 is music and effects, and the order in the file varies).
 
 Anything you leave out stays in English.
 
