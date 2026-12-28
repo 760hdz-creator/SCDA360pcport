@@ -308,7 +308,7 @@ void GameTab(DisplaySettings& s)
         SaveSetting(SettingsPath(), "General", "Language", languages[language]);
     Hint("Menu, subtitle and voice language. Applies the next time the game starts. "
          "Your disc must include the language (US/European discs: English, French, German, Spanish, Italian). "
-         "Russian: text from game\\Localization\\RUS, voices from game\\Sounds\\Rus (both added by you).");
+         "Russian: files you add yourself, see the README.");
 }
 
 void Preset(DisplaySettings& s, int level)

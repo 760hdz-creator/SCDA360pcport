@@ -148,6 +148,15 @@ static void WindowThread(DisplaySettings s)
     static const bool debugKeys = getenv("SCDA_DEBUG_KEYS") != nullptr;
     RuntimeLog("[window] SDL3 %s window %ux%u on display %u\n", SDL_GetCurrentVideoDriver(), cw, ch, unsigned(display));
     g_hwnd = HWND(window);
+    // Windowed mode takes the mouse only after a click in the game area, so the title bar stays usable
+    // (same as host_window.cpp). Focus loss frees it.
+    const bool windowed = s.mode == DisplaySettings::Windowed;
+    bool clickHeld = false, held = false;
+    const auto hold = [&]
+    {
+        held = mouseLook && g_focused && !OverlayOpen() && (!windowed || clickHeld);
+        SDL_SetWindowRelativeMouseMode(window, held);
+    };
     int wheelRest = 0; // wheel in 1/120 steps like WM_MOUSEWHEEL
     SDL_Event e;
     while (SDL_WaitEvent(&e))
@@ -160,9 +169,8 @@ static void WindowThread(DisplaySettings s)
             (e.user.code == int32_t(kOverlayOpenMessage) && !OverlayOpen()));
         if (f1 || user)
         {
-            const bool open = OverlayToggle();
-            if (mouseLook)
-                SDL_SetWindowRelativeMouseMode(window, !open && g_focused);
+            OverlayToggle();
+            hold();
             continue;
         }
         if (OverlaySdlEvent(&e))
@@ -183,14 +191,14 @@ static void WindowThread(DisplaySettings s)
             break;
         case SDL_EVENT_WINDOW_FOCUS_GAINED:
             g_focused = true;
-            if (mouseLook && !OverlayOpen())
-                SDL_SetWindowRelativeMouseMode(window, true);
+            hold();
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             g_focused = false;
             for (auto& k : g_keyDown)
                 k = false;
-            SDL_SetWindowRelativeMouseMode(window, false);
+            clickHeld = false;
+            hold();
             break;
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP:
@@ -217,11 +225,17 @@ static void WindowThread(DisplaySettings s)
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP:
+            if (mouseLook && !held && !OverlayOpen() && e.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+            {
+                clickHeld = true; // this click takes the mouse, it is not a game input
+                hold();
+                break;
+            }
             if (int vk = VkFromMouseButton(e.button.button))
                 g_keyDown[vk] = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
             break;
         case SDL_EVENT_MOUSE_MOTION:
-            if (mouseLook && g_focused)
+            if (held)
                 MouseAccumulate(int(e.motion.xrel), int(e.motion.yrel), 0);
             break;
         case SDL_EVENT_MOUSE_WHEEL:

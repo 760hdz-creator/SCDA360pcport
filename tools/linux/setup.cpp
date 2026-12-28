@@ -3,6 +3,9 @@
 // SC4_Offline.xex, then runs scda-xex-dump (next to this tool) to build SC4_Offline.img and
 // SC4_Offline.xexhdr. Same checks as tools/installer/installer.cpp.
 //   scda-setup <disc.iso | extracted folder> [install dir, default: this tool's folder]
+// RecompLauncher (recomplauncher.json, same arguments as SCDA_Setup.exe):
+//   scda-setup --prepare --game=<disc.iso> --data=<folder>   sets the game up in folder, "progress 0.4 Text" lines
+//   scda-setup --play --data=<folder>                        starts it
 #include <platform/sha256.h>
 #include <cstdint>
 #include <cstdio>
@@ -11,8 +14,13 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
+
+#ifndef SCDA_VERSION
+#define SCDA_VERSION "dev"
+#endif
 
 namespace fs = std::filesystem;
 
@@ -22,6 +30,8 @@ const char* kExpectedXexSha256 = "86d32713b57feb6631f0810a9416046beb3a2157084498
 const char* kExpectedImageSha256 = "01193b2556abc03506ad9c0d40f30b04ce27d027e27a59cf786eeb90b53aea4e";
 constexpr uint32_t kSector = 2048;
 constexpr uint64_t kXgdBases[] = { 0, 0x18300000, 0xFD90000, 0x2080000 }; // xiso, XGD3, XGD2, XGD1
+
+bool g_prepare; // --prepare: whole "progress <0-1> <text>" lines instead of a counter
 
 struct Entry { std::string path; uint32_t sector, size; bool dir; };
 
@@ -164,18 +174,150 @@ std::string ExtractIso(const fs::path& iso, const fs::path& game)
             off += n, left -= uint32_t(n), done += n;
             const int pct = int(total ? done * 100 / total : 100);
             if (pct != lastPct)
-                printf("\rExtracting %3d%%", pct), fflush(stdout), lastPct = pct;
+            {
+                if (g_prepare)
+                    printf("progress %.3f Copying the game from your disc\n", pct * 0.0095);
+                else
+                    printf("\rExtracting %3d%%", pct);
+                fflush(stdout), lastPct = pct;
+            }
         }
         fclose(o);
     }
-    printf("\n");
+    if (!g_prepare)
+        printf("\n");
     fclose(f);
     return {};
+}
+
+void Step(double at, const char* text)
+{
+    if (g_prepare)
+        printf("progress %.3f %s\n", at, text);
+    else
+        printf("%s\n", text);
+    fflush(stdout);
+}
+
+// Checks game/SC4_Offline.xex and builds SC4_Offline.img from it. Returns an error message, empty on success.
+std::string BuildImage(const fs::path& game)
+{
+    Step(0.955, "Checking SC4_Offline.xex");
+    if (Sha256File(game / "SC4_Offline.xex") != kExpectedXexSha256)
+        return "SC4_Offline.xex does not match the supported version (V1, Title 555307D7)";
+    Step(0.965, "Building SC4_Offline.img");
+    const std::string tool = SelfDir() / "scda-xex-dump", xex = game / "SC4_Offline.xex", img = game / "SC4_Offline.img",
+                      header = game / "SC4_Offline.xexhdr";
+    int status = -1;
+    if (const pid_t pid = fork(); pid == 0)
+    {
+        if (!freopen("/dev/null", "w", stdout))
+            _exit(127);
+        execl(tool.c_str(), tool.c_str(), xex.c_str(), "--out-img", img.c_str(), "--out-header", header.c_str(), nullptr);
+        _exit(127);
+    }
+    else if (pid > 0)
+        waitpid(pid, &status, 0);
+    if (status != 0 || Sha256File(img) != kExpectedImageSha256)
+    {
+        std::error_code ec;
+        fs::remove(img, ec); // never leave a bad image that looks like a finished setup
+        return "failed building SC4_Offline.img from SC4_Offline.xex";
+    }
+    return {};
+}
+
+// Copies one program file into place. Through a temporary name: a running program cannot be overwritten.
+bool PutFile(const fs::path& from, const fs::path& to)
+{
+    std::error_code ec;
+    fs::create_directories(to.parent_path(), ec);
+    const fs::path tmp = to.string() + ".new";
+    fs::copy_file(from, tmp, fs::copy_options::overwrite_existing, ec);
+    if (!ec)
+        fs::rename(tmp, to, ec);
+    return !ec;
+}
+
+// A new release only replaces the program; the game data stay and the disc is not needed.
+int Prepare(const std::string& iso, const fs::path& dir)
+{
+    if (dir.empty())
+        return Fail("--prepare needs --data=<folder>"), 2;
+    g_prepare = true;
+    const fs::path game = dir / "game", version = dir / "version.txt", self = SelfDir();
+    const bool haveGame = fs::exists(game / "SC4_Offline.img");
+    std::string have;
+    std::ifstream(version) >> have;
+    if (haveGame && have == SCDA_VERSION && fs::exists(dir / "scda"))
+    {
+        Step(1, "Already set up");
+        return 0;
+    }
+    std::error_code ec;
+    fs::remove(version, ec); // written again only when this run finishes
+    fs::create_directories(game, ec);
+    if (ec)
+        return Fail("cannot create " + game.string());
+    if (!haveGame)
+    {
+        if (iso.empty())
+            return Fail("Pick your Splinter Cell: Double Agent disc image again on the game's page.");
+        if (std::string err = ExtractIso(iso, game); !err.empty())
+            return Fail(err);
+        if (std::string err = BuildImage(game); !err.empty())
+            return Fail(err);
+    }
+    Step(0.98, "Copying the program");
+    if (!PutFile(self / "scda", dir / "scda"))
+        return Fail("cannot write " + (dir / "scda").string());
+    for (const auto& lib : fs::directory_iterator(self / "lib", ec))
+        if (!PutFile(lib.path(), dir / "lib" / lib.path().filename()))
+            return Fail("cannot write " + (dir / "lib" / lib.path().filename()).string());
+    if (ec)
+        return Fail("cannot read " + (self / "lib").string());
+    std::ofstream out(version);
+    out << SCDA_VERSION << "\n";
+    out.close();
+    if (!out)
+        return Fail("cannot write " + version.string());
+    Step(1, "Ready to play");
+    return 0;
+}
+
+// Becomes the game (exec), so the launcher sees its exit code and can stop it. 2 = not set up yet.
+int Play(const fs::path& dir)
+{
+    if (dir.empty() || !fs::exists(dir / "scda") || !fs::exists(dir / "game" / "SC4_Offline.img"))
+        return 2;
+    const char* old = getenv("LD_LIBRARY_PATH");
+    setenv("LD_LIBRARY_PATH", ((dir / "lib").string() + (old && *old ? std::string(":") + old : "")).c_str(), 1);
+    setenv("DXVK_LOG_PATH", dir.c_str(), 0);
+    setenv("SCDA_NO_UPDATE_CHECK", "1", 1); // the launcher brings the updates
+    if (chdir(dir.c_str()) == 0)
+        execl((dir / "scda").c_str(), "scda", nullptr);
+    return Fail("cannot start " + (dir / "scda").string());
 }
 } // namespace
 
 int main(int argc, char** argv)
 {
+    bool prepare = false, play = false;
+    std::string iso, data;
+    for (int i = 1; i < argc; i++)
+    {
+        prepare |= !strcmp(argv[i], "--prepare");
+        play |= !strcmp(argv[i], "--play");
+        if (!strncmp(argv[i], "--game=", 7))
+            iso = argv[i] + 7;
+        if (!strncmp(argv[i], "--data=", 7))
+            data = argv[i] + 7;
+    }
+    if (prepare || play)
+    {
+        const fs::path dir = data.empty() ? fs::path() : fs::absolute(data);
+        return prepare ? Prepare(iso, dir) : Play(dir);
+    }
     if (argc < 2 || !strcmp(argv[1], "-h") || !strcmp(argv[1], "--help"))
     {
         printf("usage: scda-setup <disc.iso | extracted disc folder> [install dir]\n"
@@ -202,19 +344,8 @@ int main(int argc, char** argv)
     else if (std::string err = ExtractIso(src, game); !err.empty())
         return Fail(err);
 
-    printf("Checking SC4_Offline.xex\n");
-    if (Sha256File(game / "SC4_Offline.xex") != kExpectedXexSha256)
-        return Fail("SC4_Offline.xex does not match the supported version (V1, Title 555307D7)");
-
-    printf("Building SC4_Offline.img\n");
-    const fs::path tool = SelfDir() / "scda-xex-dump";
-    const std::string cmd = "'" + tool.string() + "' '" + (game / "SC4_Offline.xex").string() + "' --out-img '" +
-                            (game / "SC4_Offline.img").string() + "' --out-header '" + (game / "SC4_Offline.xexhdr").string() + "' > /dev/null";
-    for (const fs::path& p : { tool, game })
-        if (p.string().find('\'') != std::string::npos)
-            return Fail("paths with ' are not supported: " + p.string());
-    if (system(cmd.c_str()) != 0 || Sha256File(game / "SC4_Offline.img") != kExpectedImageSha256)
-        return Fail("failed building SC4_Offline.img from SC4_Offline.xex");
+    if (std::string err = BuildImage(game); !err.empty())
+        return Fail(err);
     printf("Done. Start the game with %s/scda.sh\n", dir.c_str());
     return 0;
 }

@@ -11,6 +11,7 @@ cp ~/SCDA-Recomp/build-linux/scda ~/SCDA-Recomp/build-tools/scda-setup ~/SCDA-Re
 strip $stage/scda $stage/scda-setup $stage/scda-xex-dump
 cp -L $P/libSDL3.so.0 $P/libvkd3d-shader.so.1 $P/x86_64-linux-gnu/libdxvk_d3d11.so.0 $P/x86_64-linux-gnu/libdxvk_dxgi.so.0 $stage/lib/
 cp /mnt/c/SCDA-Recomp/tools/linux/scda.sh /mnt/c/SCDA-Recomp/tools/linux/README-Linux.txt $stage/
+cp /mnt/c/SCDA-Recomp/recomplauncher.json $stage/ # RecompLauncher reads it from every download
 chmod +x $stage/scda.sh
 cp /mnt/c/SCDA-Recomp/LICENSE $stage/LICENSE
 cp ~/deps/prefix/share/licenses/SDL3/LICENSE.txt $stage/licenses/SDL3.txt

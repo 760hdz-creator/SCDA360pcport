@@ -141,19 +141,21 @@ static std::string HostPath(const std::string& guest)
         rel.erase(0, 1);
     // [General] Language=Russian (#43), each file only when the Russian one exists:
     // Sounds\Int\<file> -> Sounds\Rus\<file> (voices), System\Screens\int\<file> -> System\Screens\rus\<file>
-    // (loading screens and dialogs with baked-in English text).
+    // (loading screens and dialogs with baked-in English text), System\Videos\<file> ->
+    // System\Videos\Rus\<file> (GitHub #8: movies and the briefing speech in Videos\audio).
     if (dir == g_gameDir && RussianLanguage())
     {
         static const struct { const char* from; const char* to; bool voice; } kRussian[] = {
-            { "Sounds\\Int\\", "Sounds\\Rus\\", true }, { "System\\Screens\\int\\", "System\\Screens\\rus\\", false } };
+            { "Sounds\\Int\\", "Sounds\\Rus\\", true }, { "System\\Screens\\int\\", "System\\Screens\\rus\\", false },
+            { "System\\Videos\\", "System\\Videos\\Rus\\", false } };
         for (const auto& r : kRussian)
         {
             const size_t n = strlen(r.from);
             if (rel.size() <= n || _strnicmp(rel.c_str(), r.from, n) || (r.voice && !RussianVoice()))
                 continue;
             const std::string rus = dir + "\\" + r.to + rel.substr(n);
-            std::error_code ec;
-            if (std::filesystem::is_regular_file(std::filesystem::path(rus), ec))
+            const DWORD attr = GetFileAttributesA(rus.c_str()); // on Linux: any case, backslashes
+            if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY))
                 return rus;
         }
     }

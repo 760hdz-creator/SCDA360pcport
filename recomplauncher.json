@@ -2,24 +2,25 @@
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
   "name": "SCDA Recomp",
+  "repo": "760hdz-creator/SCDA360pcport",
   "inputs": [
     {
       "id": "game",
       "role": "game",
       "label": "Your disc image (.iso) of Splinter Cell: Double Agent for the Xbox 360 (the V1 disc, title 555307D7).",
       "formats": [{ "type": "file", "extensions": ["iso"] }],
-      "check": { "xdvdfs": "SC4_Offline.xex" }
+      "check": { "xdvdfs": "SC4_Offline.xex", "ids": ["555307D7"] }
     }
   ],
   "start": {
-    "program": ["SCDA_Setup.exe"],
+    "program": ["SCDA_Setup.exe", "scda-setup"],
     "args": ["--play", "--data={data}"]
   },
   "prepare": {
-    "program": ["SCDA_Setup.exe"],
+    "program": ["SCDA_Setup.exe", "scda-setup"],
     "args": ["--prepare", "--game={input:game}", "--data={data}"],
     "label": "Copies the game from your disc (about 7 GB)",
-    "done": ["{data}/scda.exe", "{data}/game/SC4_Offline.img", "{data}/version.txt"],
+    "done": ["{data}/game/SC4_Offline.img", "{data}/version.txt"],
     "keeps_copy": true
   },
   "config": [
@@ -111,6 +112,7 @@
     "2": "The game isn't set up yet. Press Set Up Again on the game's page."
   },
   "system": {
-    "windows": { "version": "10", "graphics": { "d3d11": "11.0" } }
+    "windows": { "version": "10", "graphics": { "d3d11": "11.0" } },
+    "linux": { "glibc": "2.38", "graphics": { "vulkan": "1.3" } }
   }
 }

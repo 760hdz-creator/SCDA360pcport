@@ -93,7 +93,7 @@ UpdateSettings LoadUpdateSettings(const std::filesystem::path& ini);
 uint32_t GameLanguage();
 const char* GameLanguageName(uint32_t id); // "English" .. ; nullptr if not one the disc can carry
 // [General] Language=Russian (GitLab #43): not a disc language. The title runs in English
-// (GameLanguage() = 1); Localize hands out Russian text from game\Localization\RUS (menu_hooks.cpp),
+// (GameLanguage() = 1); Localize hands out Russian text from game\Localization\RUS (localization.cpp),
 // the Magma fonts get Cyrillic glyphs (magma_font.cpp). Env SCDA_LANGUAGE overrides, like GameLanguage.
 bool RussianLanguage();
 // RussianLanguage() and game\Sounds\Rus exists: the file system reads game\Sounds\Rus\<file> in place

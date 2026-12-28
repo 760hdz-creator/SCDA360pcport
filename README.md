@@ -71,6 +71,14 @@ How, in plain terms:
 
 ## What's new
 
+**December 2026 (v0.1.25)**
+
+- **The window no longer vanishes when you move it.** In windowed mode the game takes the mouse only when you click
+  inside the picture; Alt+Tab or F1 gives it back.
+- **Shadows in Jail and Kinshasa stay** while you turn the camera, and Kinshasa is no longer overexposed (GitHub #6, #7).
+- **RecompLauncher can set the game up on Linux too.**
+- **Russian text and movies from the PC version's folders** (GitHub #8, see [Russian](#russian)).
+
 **December 2026 (v0.1.24)**
 
 - **Tower crane on the Okhotsk tanker no longer flickers black** with Parallel frames on (GitHub #2).
@@ -331,6 +339,21 @@ AutoInstall=0
 - Don't put comments on the same line as a setting.
 
 <img src="installer.png" width="640" alt="Installer">
+
+<a id="russian"></a>
+
+### Russian
+
+The Xbox 360 disc has no Russian. If you own the Russian PC version, you can add its files yourself and pick
+**Russian** under F1 > Display > Language:
+
+- **Text:** the `.rus` files in `game\System\Localization` (like the PC version) or in `game\Localization\RUS`.
+- **Voices:** `MAPS.LM4` and `STREAM.LS4` in `game\Sounds\Rus`.
+- **Movies and briefing speech:** a `.bik` file in `game\System\Videos\Rus` (or `Videos\Rus\audio`) replaces the file
+  with the same name in `Videos` (or `Videos\audio`). The game still plays the English track, so put the Russian
+  speech in that track.
+
+Anything you leave out stays in English.
 
 ### Linux
 

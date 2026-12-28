@@ -282,7 +282,16 @@ void FilterMenuShortcut(XINPUT_GAMEPAD& g, bool escapeDown, bool& waitRelease)
         g.wButtons &= ~thumbs;
 }
 
+#ifdef _WIN32
+bool HostMouseButtonsLive(); // host_window.cpp
+static bool KeyDown(int vk)
+{
+    const bool button = vk == VK_LBUTTON || vk == VK_RBUTTON || (vk >= VK_MBUTTON && vk <= VK_XBUTTON2);
+    return (GetAsyncKeyState(vk) & 0x8000) != 0 && (!button || HostMouseButtonsLive());
+}
+#else
 static bool KeyDown(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+#endif
 
 // SCDA_AUTOKEY=<frame>:<key>[:<frames>],...: scripted keys (keybinds.h names) through the [Keys]
 // bindings, for end-to-end key tests. Held kAutoPressFrames unless <frames> is given.

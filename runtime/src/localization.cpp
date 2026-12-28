@@ -1,6 +1,7 @@
 // Russian text (#43): .int files in game\Localization\RUS (any subfolder), one per localization
 // package, named like the package's last path part (Localization\PreGameMenus -> PreGameMenus.int;
-// .int, .rus, .rut and .txt are read). UTF-16 with BOM, UTF-8, or Windows-1251 without BOM.
+// .int, .rus, .rut and .txt are read), and .rus files in game\System\Localization (the PC version's
+// folder). UTF-16 with BOM, UTF-8, or Windows-1251 without BOM.
 // Lines: [Section], Key=Value (a value in double quotes loses them; \n is a line break), ; or // comments.
 // tools/loc_template.py writes the English files from the game as templates.
 #include <platform/win32_compat.h>
@@ -111,12 +112,19 @@ std::u16string Trim(const std::u16string& s)
 // package (lower) -> "section\nkey" (lower) -> text
 using Table = std::map<std::string, std::map<std::string, std::u16string>>;
 
-Table Load()
+// dir/name in any case (Linux file systems tell Rus and RUS apart).
+std::filesystem::path Child(const std::filesystem::path& dir, const std::string& name)
 {
-    Table table;
-    char exe[MAX_PATH] = {};
-    GetModuleFileNameA(nullptr, exe, MAX_PATH);
-    const auto dir = std::filesystem::path(exe).parent_path() / "game" / "Localization" / "RUS";
+    std::error_code ec;
+    for (auto it = std::filesystem::directory_iterator(dir, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec))
+        if (Lower(it->path().filename().string()) == Lower(name))
+            return it->path();
+    return dir / name;
+}
+
+// Reads every file under dir whose extension is in exts (";.rus;" form) into the table.
+void LoadDir(Table& table, const std::filesystem::path& dir, const std::string& exts)
+{
     std::error_code ec;
     size_t files = 0, entries = 0;
     for (auto it = std::filesystem::recursive_directory_iterator(dir, ec); !ec && it != std::filesystem::recursive_directory_iterator();
@@ -125,7 +133,7 @@ Table Load()
         if (!it->is_regular_file(ec))
             continue;
         const std::string ext = Lower(it->path().extension().string());
-        if (ext != ".int" && ext != ".rus" && ext != ".rut" && ext != ".txt")
+        if (exts.find(";" + ext + ";") == std::string::npos)
             continue;
         std::ifstream in(it->path(), std::ios::binary);
         const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -161,6 +169,18 @@ Table Load()
         }
     }
     RuntimeLog("[loc] Russian: %zu files, %zu strings from %s\n", files, entries, dir.string().c_str());
+}
+
+Table Load()
+{
+    Table table;
+    char exe[MAX_PATH] = {};
+    GetModuleFileNameA(nullptr, exe, MAX_PATH);
+    const auto game = std::filesystem::path(exe).parent_path() / "game";
+    // The PC version's layout (GitHub #8): every language in one folder, <package>.int is the English one,
+    // so only .rus counts there. Localization\RUS is read second and wins.
+    LoadDir(table, Child(Child(game, "System"), "Localization"), ";.rus;");
+    LoadDir(table, Child(Child(game, "Localization"), "RUS"), ";.int;.rus;.rut;.txt;");
     return table;
 }
 } // namespace

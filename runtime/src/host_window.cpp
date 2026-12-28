@@ -45,7 +45,13 @@ static HMONITOR DisplayMonitor(uint32_t n)
 static std::atomic<HWND> g_hwnd;
 static std::atomic<uint32_t> g_resizeW, g_resizeH;
 static bool g_mouseLook;   // capture the cursor and feed raw motion to the right stick
-static bool g_cursorHeld;  // cursor hidden and clipped to the client area now
+static std::atomic<bool> g_cursorHeld{ false }; // cursor hidden and clipped to the client area now
+static bool g_windowed;    // [Display] Mode=windowed
+// Windowed mode takes the cursor only after a click in the game area. Taking it on focus made the window
+// run off the screen when it was dragged: the click on the title bar clipped the cursor to the client
+// area, which moved the window, which moved the clip area, and so on. Focus loss or a drag frees it.
+static bool g_clickHeld;
+static std::atomic<bool> g_swallowButtons{ false }; // the click that took the cursor is not a game input
 static std::atomic<bool> g_dumpKeyRequest{ false }; // F8 (SCDA_DEBUG_KEYS): dump the next frame
 
 // Mouse look while the window is in the foreground: the cursor is hidden and kept inside the
@@ -66,6 +72,33 @@ static void HoldCursor(HWND hwnd, bool hold)
     g_cursorHeld = hold;
 }
 
+static bool WantHold() { return g_mouseLook && !OverlayOpen() && (!g_windowed || g_clickHeld); }
+
+// Mouse buttons are read with GetAsyncKeyState: a click on the title bar or frame is not a game input.
+bool HostMouseButtonsLive()
+{
+    HWND hwnd = g_hwnd.load();
+    if (!hwnd)
+        return false;
+    if (g_swallowButtons.load())
+    {
+        for (int vk : { VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2 })
+            if (GetAsyncKeyState(vk) & 0x8000)
+                return false;
+        g_swallowButtons = false;
+    }
+    if (g_cursorHeld)
+        return true;
+    if (g_mouseLook)
+        return false; // windowed, before the click that takes the cursor
+    POINT pt;
+    RECT rc;
+    GetCursorPos(&pt);
+    ScreenToClient(hwnd, &pt);
+    GetClientRect(hwnd, &rc);
+    return PtInRect(&rc, pt) != FALSE;
+}
+
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     // F1 or L3+R3 (kOverlayToggleMessage) opens and closes the Extra Settings menu (Esc closes it too);
@@ -73,9 +106,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     if ((msg == WM_KEYDOWN && !(lp & (1 << 30)) && (wp == VK_F1 || (wp == VK_ESCAPE && OverlayOpen() && !OverlayCapturingKey()))) || msg == kOverlayToggleMessage ||
         (msg == kOverlayOpenMessage && !OverlayOpen()))
     {
-        const bool open = OverlayToggle();
+        OverlayToggle();
         if (g_mouseLook)
-            HoldCursor(hwnd, !open && GetForegroundWindow() == hwnd);
+            HoldCursor(hwnd, WantHold() && GetForegroundWindow() == hwnd);
         return 0;
     }
     // SCDA_DEBUG_KEYS=1: F9 occlusion queries all visible, F11 culling off (F10 is a system key) (draw_state.h), toggled live;
@@ -112,14 +145,38 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_ACTIVATE:
         if (g_mouseLook)
-            HoldCursor(hwnd, LOWORD(wp) != WA_INACTIVE && !OverlayOpen());
+        {
+            if (LOWORD(wp) == WA_INACTIVE)
+                g_clickHeld = false;
+            HoldCursor(hwnd, LOWORD(wp) != WA_INACTIVE && WantHold());
+        }
         break; // DefWindowProc gives the window keyboard focus
+    case WM_ENTERSIZEMOVE: // dragging or resizing the window
+        g_clickHeld = false;
+        if (g_cursorHeld)
+            HoldCursor(hwnd, false);
+        return 0;
+    case WM_EXITSIZEMOVE:
+        if (WantHold() && GetForegroundWindow() == hwnd)
+            HoldCursor(hwnd, true);
+        return 0;
+    case WM_LBUTTONDOWN:
+    case WM_RBUTTONDOWN:
+    case WM_MBUTTONDOWN:
+    case WM_XBUTTONDOWN:
+        if (g_mouseLook && g_windowed && !g_cursorHeld && !OverlayOpen())
+        {
+            g_clickHeld = g_swallowButtons = true;
+            HoldCursor(hwnd, true);
+            return 0;
+        }
+        break;
     case WM_INPUT:
     {
         RAWINPUT raw;
         UINT size = sizeof(raw);
         if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) != UINT(-1) &&
-            raw.header.dwType == RIM_TYPEMOUSE && !(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE))
+            raw.header.dwType == RIM_TYPEMOUSE && g_cursorHeld && !(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE))
             MouseAccumulate(raw.data.mouse.lLastX, raw.data.mouse.lLastY, 0);
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
@@ -142,6 +199,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 static void WindowThread(DisplaySettings s)
 {
+    g_windowed = s.mode == DisplaySettings::Windowed;
     HINSTANCE inst = GetModuleHandleW(nullptr);
     WNDCLASSEXW wc{ sizeof(wc) };
     wc.lpfnWndProc = WndProc;
@@ -199,7 +257,7 @@ static void WindowThread(DisplaySettings s)
     {
         RAWINPUTDEVICE rid{ 0x01 /* generic desktop */, 0x02 /* mouse */, 0, hwnd };
         RegisterRawInputDevices(&rid, 1, sizeof(rid));
-        if (GetForegroundWindow() == hwnd)
+        if (WantHold() && GetForegroundWindow() == hwnd)
             HoldCursor(hwnd, true);
     }
     g_hwnd = hwnd;
